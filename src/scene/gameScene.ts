@@ -1,11 +1,11 @@
 import * as Phaser from 'phaser';
 import { useGameStore, Player, GameObject, AgentIntent, MinimapDot, ScoreRow } from '@/store/gameStore';
 import { characters } from '@/data/characters';
-import { SummerPlains, preloadPlains, terrain, jumpHeight } from './summerPlains';
+import { SummerPlains, preloadPlains, terrain } from './summerPlains';
 import { drawItemEffect } from './itemEffects';
 import { Clearing, creekX } from './clearing';
 import { paintValley } from './landscape';
-import { ONLINE_SIZE, landmarks, pickupLanes, items, type Point } from '../../server/src/plains';
+import { ONLINE_SIZE, landmarks, pickupLanes, items } from '../../server/src/plains';
 import { audioManager } from '@/utils/audioManager';
 import { buzz } from '@/lib/haptics';
 import { cannedLine, type VoiceEvent } from './botVoice';
@@ -186,7 +186,7 @@ export class GameScene extends Phaser.Scene {
   private lastAgentFrom = '';
   /** Quick Blast knockback in progress, per player: push velocity (px/s) and time left. */
   private knock: Record<string, { vx: number; vy: number; ms: number }> = {};
-  private flights = new Map<string, {from:Point; to:Point; start:number; lift:number}>();
+  private dash?: { angle: number; start: number; travelled: number };
   /** Whether each shield went up while its owner already held the egg (see updatePowerUps). */
   private shieldWithEgg: Record<string, boolean> = {};
   private lastAgentStateSend = 0;
@@ -456,7 +456,7 @@ export class GameScene extends Phaser.Scene {
     this.lastFrameAt = 0;
     this.lastAgentFrom = '';
     this.knock = {};
-    this.flights.clear();
+    this.dash = undefined;
     this.shieldWithEgg = {};
     this.tagBackBlock = null;
     this.lastTagTime = 0;
@@ -690,9 +690,12 @@ export class GameScene extends Phaser.Scene {
       roomCode: this.roomCode, uid: this.isOnlineMp ? this.localUserId! : 'player',
       seed: this.isOnlineMp ? this.serverStartTime! : restored?.plains?.seed ?? Date.now(),
       restored: restored?.plains?.field,
-      jump: (p, range) => this.leap(p, range, true),
-      airborne: p => this.flights.has(p.id),
+      dash: p => {
+        this.dash = { angle: this.aim(p), start: Date.now() - this.clockStart, travelled: 0 };
+        this.spawnSparkBurst(p.x,p.y,0x92f7ff,9,45,150);
+      },
       transit: (p, exit) => {
+        if (p.id === 'player') this.dash = undefined;
         const direction = Math.sign(exit.x-p.x);
         p.x = exit.x;
         p.y = exit.y;
@@ -852,7 +855,6 @@ export class GameScene extends Phaser.Scene {
         if (holding) holding.eggHeldMs = (holding.eggHeldMs ?? 0) + Math.min(delta, 250);
         const local = this.spectating ? undefined : this.gsPlayers.find(p => p.id === 'player');
         const elapsed = Date.now() - this.clockStart - 3000;
-        this.advanceFlights(elapsed);
         this.ripple(elapsed);
         this.plains.update(elapsed, local,
           this.gsPlayers.filter(p => p === local || (p.isBot && this.agentAuthority)), this.gsPlayers);
@@ -891,15 +893,11 @@ export class GameScene extends Phaser.Scene {
       }
       const follow = p.id === 'player' ? LOCAL_PLAYER_SPRITE_FOLLOW : REMOTE_PLAYER_SPRITE_FOLLOW;
       const nx = Phaser.Math.Linear(sprite.x, tx, follow);
-      const shadow = sprite.getByName('shadow') as Phaser.GameObjects.Ellipse;
-      const groundY = sprite.y + shadow.y - 22;
-      const ny = Phaser.Math.Linear(groundY, ty, follow);
+      const ny = Phaser.Math.Linear(sprite.y, ty, follow);
       const dx = tx - sprite.x;
-      const dy = ty - groundY;
-      const lift = this.flights.get(p.id)?.lift ?? (p.id === 'player' ? 0 : this.plains.remoteLift(p));
-      shadow.setY(22 + lift).setScale(1 - lift / 200);
-      sprite.setPosition(nx, ny - lift);
-      sprite.setDepth(lift ? 7000 : p.y);
+      const dy = ty - sprite.y;
+      sprite.setPosition(nx, ny);
+      sprite.setDepth(p.y);
 
       // By name, not index: a power aura is inserted behind the dino, which shifted the
       // indices and froze the dino's facing and animation for as long as the power ran.
@@ -907,7 +905,7 @@ export class GameScene extends Phaser.Scene {
       if (!spr) return;
 
       const moving = Math.abs(dx) > 0.3 || Math.abs(dy) > 0.3;
-      drawItemEffect(sprite, this.plains.active(p), moving && !frozen, this.time.now);
+      drawItemEffect(sprite, this.plains.active(p), moving && !frozen, this.time.now, dx, dy);
       const stun = this.plains.stunRemaining(p);
       spr.setAngle(stun>0 ? 12 : stun>-180 ? 9*Math.sin(stun/14) : 0);
       const stars=sprite.getByName('stun') as Phaser.GameObjects.Graphics;
@@ -919,7 +917,7 @@ export class GameScene extends Phaser.Scene {
         stars.fillStyle(0xffffb3).fillRect(x-2,y-2,4,4);
       }
       const wake = sprite.getByName('wake') as Phaser.GameObjects.Graphics;
-      const wet = !lift && this.plains.wading(nx, ny);
+      const wet = this.plains.wading(nx, ny);
       wake.setVisible(wet);
       spr.anims.timeScale = wet ? 0.55 : 1;
       if (wet) {
@@ -1367,9 +1365,9 @@ export class GameScene extends Phaser.Scene {
 
     // Keep pickup and terrain footprints accessible without changing the RNG
     // sequence for the rest of the forest.
-    const { springs, mud } = terrain(this.mapWidth, this.mapHeight);
+    const { mud } = terrain(this.mapWidth, this.mapHeight);
     const { portals } = landmarks(this.mapWidth, this.mapHeight);
-    const clearings = [...pickupLanes(this.mapWidth, this.mapHeight).flat(), ...portals, ...springs, ...mud];
+    const clearings = [...pickupLanes(this.mapWidth, this.mapHeight).flat(), ...portals, ...mud];
     const props = objects.filter(o => {
       // Keep a continuous playable route along the treeline and open banks.
       if (this.clearing.edge(o.x+o.width/2, o.y+o.height/2).distance < 150) return false;
@@ -1990,7 +1988,7 @@ export class GameScene extends Phaser.Scene {
     const sid = this.getSpriteId(p);
 
     const shadow = this.add.ellipse(0, 22, 50, 16, 0x000000, 0.3);
-    container.add(shadow.setName('shadow'));
+    container.add(shadow);
     container.add(this.add.graphics().setName('item-fx'));
 
     const spr = this.add.sprite(0, -16, `dino_${sid}`, 0).setName('dino');
@@ -2609,7 +2607,9 @@ export class GameScene extends Phaser.Scene {
   private updateMovement(dt: number) {
     const human = this.gsPlayers.find(p => p.id === 'player');
     if (!human || this.spectating) return;
-    if(this.plains.stunned(human) || this.flights.has(human.id)){
+    if(this.plains.stunned(human) || this.dash){
+      if (this.plains.stunned(human)) this.dash = undefined;
+      else this.advanceDash(human);
       this.playerVelocity[human.id]={vx:0,vy:0};
       audioManager.stopRunning();
       return;
@@ -2873,7 +2873,7 @@ export class GameScene extends Phaser.Scene {
     const lockOn = this.difficulty === 'easy' ? 45 : this.difficulty === 'hard' ? 130 : 90;
 
     for (const bot of bots) {
-      if(this.plains.stunned(bot) || this.flights.has(bot.id))continue;
+      if(this.plains.stunned(bot))continue;
       const mind = this.mindOf(bot);
       const speedMul = bot.speedBoostActive ? SPEED_BOOST_MULT : 1.0;
       const slowMul = bot.slowedUntil && bot.slowedUntil > now ? 0.3 : 1.0;
@@ -3306,7 +3306,7 @@ export class GameScene extends Phaser.Scene {
     const canSteal = now >= this.eggGraceUntil && now - this.lastTagTime >= TAG_COOLDOWN;
 
     const tryClaim = (p: Player) => {
-      if(this.plains.stunned(p) || this.flights.has(p.id))return;
+      if(this.plains.stunned(p))return;
       const tagDist = Math.max(TAG_DISTANCE, PLAYER_SIZE * 2.2) + this.plains.reach(p);
       if (p.hasEgg) return;
       if (eggPos) {
@@ -3337,7 +3337,7 @@ export class GameScene extends Phaser.Scene {
       const eggPos = store.eggPosition;
       if (eggPos) {
         for (const p of this.gsPlayers) {
-          if(this.plains.stunned(p) || this.flights.has(p.id))continue;
+          if(this.plains.stunned(p))continue;
           if (Math.hypot(p.x - eggPos.x, p.y - eggPos.y) <= effectiveTagDistance + this.plains.reach(p)) {
             p.hasEgg = true;
             p.eggHoldCount = (p.eggHoldCount || 0) + 1;
@@ -3370,7 +3370,7 @@ export class GameScene extends Phaser.Scene {
     const others = this.gsPlayers.filter((p) => !p.hasEgg);
 
     for (const target of others) {
-      if(this.plains.stunned(target) || this.flights.has(target.id))continue;
+      if(this.plains.stunned(target))continue;
       // Same-frame retake protection: previous holder can't instantly snatch back.
       if (
         this.tagBackBlock &&
@@ -3619,7 +3619,7 @@ export class GameScene extends Phaser.Scene {
     }
     if (this.currentPhase !== 'playing' || (useGameStore.getState().paused && !this.isOnlineMp)) return;
     const hp = this.gsPlayers.find((p) => p.id === 'player');
-    if (hp && !this.flights.has(hp.id) && !this.plains.stunned(hp) && !this.spectating && hp.powerUpReady && !hp.powerUpActive && !hp.powerUpCooldown) {
+    if (hp && !this.dash && !this.plains.stunned(hp) && !this.spectating && hp.powerUpReady && !hp.powerUpActive && !hp.powerUpCooldown) {
       this.powerRequestAt = 0;
       this.activatePowerUp(hp);
     }
@@ -3637,33 +3637,37 @@ export class GameScene extends Phaser.Scene {
     return Math.hypot(vx,vy) > 10 ? Math.atan2(vy,vx) : this.facingLeft[p.id] ? Math.PI : 0;
   }
 
-  private advanceFlights(elapsed:number) {
-    for (const [id, flight] of this.flights) {
-      const p = this.gsPlayers.find(q => q.id === id);
-      if (!p) { this.flights.delete(id); continue; }
-      const t = Phaser.Math.Clamp((elapsed-flight.start)/items.mushroom.ms,0,1);
-      p.x = Phaser.Math.Linear(flight.from.x,flight.to.x,t);
-      p.y = Phaser.Math.Linear(flight.from.y,flight.to.y,t);
-      flight.lift = jumpHeight(t);
-      if (t < 1) continue;
-      this.flights.delete(id);
-      useGameStore.getState().updatePlayer(id,flight.to);
-      this.spawnPulse(p.x,p.y,0xffe2a1,12,48,0.6,180);
-      this.spawnSparkBurst(p.x,p.y+18,0xffcb76,8,48,210);
+  private advanceDash(p: Player) {
+    const dash = this.dash!;
+    const progress = Phaser.Math.Clamp((Date.now() - this.clockStart - dash.start) / items.dash.ms, 0, 1);
+    const target = 10 * TECH_TILE_SIZE * progress;
+    const dx = Math.cos(dash.angle), dy = Math.sin(dash.angle);
+    this.faceToward(p.id, dx);
+    // Sweep in short steps even after a slow frame. Only Blink crosses walls.
+    while (dash.travelled < target) {
+      const step = Math.min(6, target - dash.travelled);
+      const x = p.x + dx * step, y = p.y + dy * step;
+      if (this.getCollidingObject(x, y, PLAYER_SIZE)) {
+        this.dash = undefined;
+        break;
+      }
+      p.x = x;
+      p.y = y;
+      dash.travelled += step;
+    }
+    if (progress === 1 || !this.dash) {
+      this.dash = undefined;
+      this.spawnSparkBurst(p.x,p.y,0x92f7ff,6,35,130);
     }
   }
 
-  private leap(p: Player, range: number, jump = false) {
+  private leap(p: Player, range: number) {
     const angle = this.aim(p);
     // Jump across obstacles, but never land inside one or beyond the treeline.
     for (let r = range; r >= 24; r -= 8) {
       const x = p.x + Math.cos(angle)*r, y = p.y + Math.sin(angle)*r;
       if (this.getCollidingObject(x,y,PLAYER_SIZE)) continue;
       this.spawnSparkBurst(p.x,p.y,0xffc93c,8,54,260);
-      if (jump) {
-        this.flights.set(p.id,{from:{x:p.x,y:p.y},to:{x,y},start:Date.now()-this.clockStart-3000,lift:0});
-        return;
-      }
       p.x = x; p.y = y;
       useGameStore.getState().updatePlayer(p.id, { x,y });
       this.spawnPulse(x,y,0x5fcde4,18,62,0.6,280);

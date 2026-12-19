@@ -8,14 +8,30 @@ export function drawItemEffect(
   item: Item | undefined,
   moving: boolean,
   time: number,
+  dx: number,
+  dy: number,
 ) {
   const fx = body.getByName('item-fx') as Phaser.GameObjects.Graphics;
   fx.clear();
-  if (!item || item === 'mushroom') return;
+  if (!item) return;
   const tick = Math.floor(time / 65);
   const pixel = (x: number, y: number, w: number, h: number, color: number, alpha = 1) =>
     fx.fillStyle(color, alpha).fillRect(Math.round(x), Math.round(y), w, h);
   switch (item) {
+    case 'dash': {
+      if (!moving) return;
+      const streak = body.scene.add
+        .graphics({ x: body.x, y: body.y - 8 })
+        .setRotation(Math.atan2(dy, dx))
+        .setDepth(-1);
+      for (const y of [-17, 0, 17]) {
+        const length = y ? 48 : 72;
+        streak.fillStyle(0x36adcb, 0.7).fillRect(-length, y, length, 6);
+        streak.fillStyle(0xe1fffc).fillRect(-length + 14, y, length - 14, 3);
+      }
+      body.scene.tweens.add({ targets: streak, alpha: 0, duration: 115, onComplete: () => streak.destroy() });
+      break;
+    }
     case 'pepper': {
       for (let i = 0; i < 6; i++) {
         const x = i * 8 - 22;

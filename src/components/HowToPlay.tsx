@@ -20,7 +20,7 @@ const SLIDES = [
   {
     icon: Zap,
     title: 'Use your power',
-    body: 'After 5s, press SPACE or tap the bolt for your power. Run over a pickup, then press E or tap its icon. Dodge glowing cracks and lava. Spring leaves launch you forward!',
+    body: 'After 5s, press SPACE or tap the bolt for your power. Run over a pickup, then press E or tap its icon. Aim Dash to burst forward up to 10 tiles. Dodge glowing cracks and lava!',
   },
 ];
 

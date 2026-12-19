@@ -2,7 +2,7 @@
 // All times below are milliseconds since GO, independent of frame rate.
 export const items = {
   pepper: { name: 'Fire pepper', hint: 'Sprint faster', ms: 1800 },
-  mushroom: { name: 'Spring cap', hint: 'Jump ahead', ms: 350 },
+  dash: { name: 'Dash', hint: 'Dash 10 tiles', ms: 240 },
   magnet: { name: 'Egg magnet', hint: 'Steal farther', ms: 3500 },
   feather: { name: 'Sky feather', hint: 'Ignore mud', ms: 7000 },
   shell: { name: 'Fossil shell', hint: 'Block impacts', ms: 4500 },

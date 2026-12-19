@@ -22,7 +22,7 @@ import { getGameSocket } from '@/lib/socketBridge';
 import { audioManager } from '@/utils/audioManager';
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
-const assets = [...Object.keys(items), 'spring', 'glow', 'meteor', 'bamboo'];
+const assets = [...Object.keys(items), 'glow', 'meteor', 'bamboo'];
 type Strike = Point & { at: number; scale: number; frame: number; drift: number };
 const mudFrame = { frameWidth: 80, frameHeight: 48 };
 const instructions = {
@@ -46,8 +46,7 @@ export function preloadPlains(scene: Phaser.Scene) {
 
 export function terrain(w: number, h: number) {
   const centre = { x: w / 2, y: h / 2 };
-  const mud: Point[] = [],
-    springs: Point[] = [];
+  const mud: Point[] = [];
   for (const dx of [-1, 1])
     for (const dy of [-1, 1]) {
       for (const [x, y] of [
@@ -61,14 +60,8 @@ export function terrain(w: number, h: number) {
         if (x === 1540 && dy === 1) continue; // southern forest bays
         mud.push({ x: centre.x + dx * x, y: centre.y + dy * y });
       }
-      for (const [x, y] of [
-        [230, 570],
-        [1250, 450],
-      ]) {
-        springs.push({ x: centre.x + dx * x, y: centre.y + dy * y });
-      }
     }
-  return { mud, springs };
+  return { mud };
 }
 
 interface Options {
@@ -79,8 +72,7 @@ interface Options {
   roomCode: string | null;
   uid: string;
   restored?: FieldState;
-  jump: (player: Player, range: number) => void;
-  airborne: (player: Player) => boolean;
+  dash: (player: Player) => void;
   transit: (player: Player, exit: Point) => void;
   impact: (player: Player, origin: Point) => void;
   inClearing: (point: Point) => boolean;
@@ -92,7 +84,6 @@ export class SummerPlains {
   private elapsed = 0;
   private me?: Player;
   private requestAt = -Infinity;
-  private jumpReady = new Map<string, number>();
   private points: Site[];
   private schedule: ReturnType<typeof planPlains>['schedule'];
   private portals: Point[];
@@ -127,6 +118,10 @@ export class SummerPlains {
   ) {
     const { w, h, online, seed } = opts;
     this.state = { ...emptyField(), ...opts.restored };
+    // Solo snapshots from before dash may still hold the spring cap.
+    const restoredBag = this.state.bags[opts.uid];
+    if (restoredBag && String(restoredBag.held) === 'mushroom') restoredBag.held = 'dash';
+    if (restoredBag && String(restoredBag.active) === 'mushroom') delete restoredBag.active;
     this.ground = terrain(w, h);
     this.water = creek(w, h);
     const plan = planPlains(seed, online, w, h);
@@ -178,7 +173,6 @@ export class SummerPlains {
     canvas.height = 64;
     ctx.drawImage(scene.textures.get('plains-magma').getSourceImage() as HTMLImageElement, 0, 0);
     this.craterPixels = ctx.getImageData(0, 0, 512, 64).data;
-    for (const p of this.ground.springs) scene.add.image(p.x, p.y, 'plains-spring').setScale(4).setDepth(-4);
     this.drops = this.points.map((p) =>
       scene.add
         .image(p.x, p.y, 'plains-pepper')
@@ -239,20 +233,13 @@ export class SummerPlains {
 
   private apply(item: Item) {
     if (!this.me) return;
-    if (item === 'mushroom') this.opts.jump(this.me, 300);
+    if (item === 'dash') this.opts.dash(this.me);
     audioManager.play('power-use');
   }
 
   use = () => {
     const store = useGameStore.getState();
-    if (
-      !this.me ||
-      this.stunned(this.me) ||
-      this.opts.airborne(this.me) ||
-      store.paused ||
-      store.gamePhase !== 'playing'
-    )
-      return;
+    if (!this.me || this.stunned(this.me) || store.paused || store.gamePhase !== 'playing') return;
     const { online, roomCode, seed, uid } = this.opts;
     const bag = this.state.bags[uid];
     if (!bag?.held || bag.until > this.elapsed) return;
@@ -269,12 +256,6 @@ export class SummerPlains {
 
   reach(p: Player) {
     return this.active(p) === 'magnet' ? MAGNET_REACH : 0;
-  }
-
-  remoteLift(p: Player) {
-    const bag = this.state.bags[p.userId ?? ''];
-    if (bag?.active !== 'mushroom' || bag.until <= this.elapsed) return 0;
-    return jumpHeight(1 - (bag.until - this.elapsed) / items.mushroom.ms);
   }
 
   private travel(p: Player, index: number) {
@@ -341,7 +322,7 @@ export class SummerPlains {
       }
     });
     for (const p of this.controlled) {
-      if (this.stunned(p) || this.opts.airborne(p)) continue;
+      if (this.stunned(p)) continue;
       const index = this.portals.findIndex((g) => distance(g, p) <= 42);
       if (index < 0) {
         this.insideGate.delete(p.id);
@@ -450,22 +431,13 @@ export class SummerPlains {
     this.surge = event?.name === 'Power surge' && event.age >= 0;
     const shower = this.schedule.find((e) => e.name === 'Meteor shower');
     if (shower) this.meteors(t - shower.start, controlled);
-    for (const p of players) if (!this.opts.airborne(p)) this.trail(p, t);
-    const wet = !!me && !this.opts.airborne(me) && this.wading(me.x, me.y);
+    for (const p of players) this.trail(p, t);
+    const wet = !!me && this.wading(me.x, me.y);
     if (me && wet && !this.inWater) this.opts.label(me, 'WADING · SLOW', '#baf6ec');
     this.inWater = wet;
-    const muddy = !!me && !wet && !this.opts.airborne(me) && this.active(me) !== 'feather' && this.onMud(me);
+    const muddy = !!me && !wet && this.active(me) !== 'feather' && this.onMud(me);
     if (me && muddy && !this.inMud) this.opts.label(me, 'MUD · SLOW', '#ffc93c');
     this.inMud = muddy;
-    for (const p of controlled) {
-      if (this.stunned(p) || this.opts.airborne(p)) continue;
-      if (t < (this.jumpReady.get(p.id) ?? 0)) continue;
-      if (this.ground.springs.some((s) => distance(s, p) < 39)) {
-        this.jumpReady.set(p.id, t + 1400);
-        this.opts.jump(p, 255);
-        if (p === me) this.opts.label(p, 'SPRING!', '#c4f149');
-      }
-    }
     let nearest = 365;
     this.preview.setVisible(false);
     this.points.forEach((p, i) => {
@@ -507,7 +479,6 @@ export class SummerPlains {
       if (
         dist > 54 ||
         this.stunned(me) ||
-        this.opts.airborne(me) ||
         this.state.bags[uid]?.held ||
         this.active(me) ||
         t - this.requestAt < 140
@@ -592,13 +563,7 @@ export class SummerPlains {
       if (sinceHit < -1800 || sinceHit >= 2600) continue;
       if (sinceHit >= 0) {
         for (const p of players) {
-          if (
-            !this.inCrater(p, point) ||
-            p.isInvincible ||
-            this.active(p) === 'shell' ||
-            this.stunned(p) ||
-            this.opts.airborne(p)
-          )
+          if (!this.inCrater(p, point) || p.isInvincible || this.active(p) === 'shell' || this.stunned(p))
             continue;
           const key = `${point.at}:${point.x}:${point.y}:${p.id}`;
           if (this.hits.has(key)) continue;
@@ -646,8 +611,4 @@ export class SummerPlains {
     this.hazards.push(hazard);
     return hazard;
   }
-}
-
-export function jumpHeight(progress: number) {
-  return Math.round(4 * 82 * progress * (1 - progress));
 }
