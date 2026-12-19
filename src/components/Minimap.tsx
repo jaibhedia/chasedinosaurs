@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useGameStore, type GameObject } from '@/store/gameStore';
-import { creekX, outline } from '@/scene/clearing';
+import { creek, creekX, contours } from '@/scene/clearing';
 
 /**
  * The obstacle layer, drawn once to an image. It used to be ~4,400 SVG rects re-rendered
@@ -19,11 +19,13 @@ function bakeObstacles(objects: GameObject[], mapW: number, mapH: number, W: num
   const sx = (W * scale) / mapW;
   const sy = (H * scale) / mapH;
   ctx.beginPath();
-  outline(mapW,mapH).forEach(({x,y},i) => {
-    if (i===0) ctx.moveTo(x*sx,y*sy);
-    else ctx.lineTo(x*sx,y*sy);
-  });
-  ctx.closePath();
+  for (const path of contours(mapW, mapH)) {
+    path.forEach(({ x, y }, i) => {
+      if (i === 0) ctx.moveTo(x * sx, y * sy);
+      else ctx.lineTo(x * sx, y * sy);
+    });
+    ctx.closePath();
+  }
   ctx.fillStyle = '#416637';
   ctx.fill();
   ctx.strokeStyle = '#81a452';
@@ -31,13 +33,17 @@ function bakeObstacles(objects: GameObject[], mapW: number, mapH: number, W: num
   ctx.stroke();
   ctx.clip();
   ctx.beginPath();
-  for(let y=0;y<=mapH;y+=16) ctx.lineTo(creekX(mapW,mapH,y)*sx,y*sy);
-  ctx.strokeStyle='#51afbf';
-  ctx.lineWidth = Math.max(2,110*sx);
+  for (let y = 0; y <= mapH; y += 16) ctx.lineTo(creekX(mapW, mapH, y) * sx, y * sy);
+  ctx.strokeStyle = '#51afbf';
+  ctx.lineWidth = Math.max(2, 110 * sx);
   ctx.stroke();
+  const { bridges, unit, river } = creek(mapW, mapH);
+  ctx.fillStyle = '#ffd584';
+  for (const row of bridges)
+    ctx.fillRect((river(row) - 46) * unit * sx, (row - 14) * unit * sy, 92 * unit * sx, 31 * unit * sy);
   for (const o of objects) {
     if (o.id.startsWith('forest-')) continue;
-    ctx.fillStyle = o.id.startsWith('cliff-') ? '#ce8749' : 'rgba(22,41,26,0.9)';
+    ctx.fillStyle = 'rgba(22,41,26,0.9)';
     ctx.fillRect(o.x * sx, o.y * sy, Math.max(3, o.width * sx), Math.max(3, o.height * sy));
   }
   return canvas.toDataURL('image/png');
@@ -55,11 +61,12 @@ export function Minimap({ isMobile = false }: { isMobile?: boolean }) {
   // Compact on touch so it tucks into the top-right and never collides with the joystick
   // (bottom-right) or the power-up button (bottom-left).
   const W = isMobile ? 96 : 196;
-  const H = !minimap.w || !minimap.h
-    ? 0
-    : isMobile
-      ? Math.max(54, Math.round(W * (minimap.h / minimap.w)))
-      : Math.round(Math.min(150, Math.max(96, W * (minimap.h / minimap.w))));
+  const H =
+    !minimap.w || !minimap.h
+      ? 0
+      : isMobile
+        ? Math.max(54, Math.round(W * (minimap.h / minimap.w)))
+        : Math.round(Math.min(150, Math.max(96, W * (minimap.h / minimap.w))));
   const backdrop = useMemo(
     () => (H > 0 ? bakeObstacles(gameObjects, minimap.w, minimap.h, W, H) : ''),
     [gameObjects, minimap.w, minimap.h, W, H],
@@ -88,12 +95,7 @@ export function Minimap({ isMobile = false }: { isMobile?: boolean }) {
           <span className="px-heading text-[8px] uppercase tracking-[0.2em] text-[#9fb0d8]">Map</span>
         </div>
       )}
-      <svg
-        width={W}
-        height={H}
-        className="block"
-        style={{ imageRendering: 'pixelated', display: 'block' }}
-      >
+      <svg width={W} height={H} className="block" style={{ imageRendering: 'pixelated', display: 'block' }}>
         {/* arena floor + obstacles, pre-rendered */}
         {backdrop && <image href={backdrop} x={0} y={0} width={W} height={H} preserveAspectRatio="none" />}
 
@@ -104,7 +106,7 @@ export function Minimap({ isMobile = false }: { isMobile?: boolean }) {
             return <circle key={i} cx={cx} cy={cy} r={3.5} stroke={d.color} fill="none" strokeWidth={2} />;
           }
           if (d.kind === 'pickup') {
-            return <path key={i} d={`M${cx-3} ${cy}h6m-3 -3v6`} stroke={d.color} strokeWidth={2} />;
+            return <path key={i} d={`M${cx - 3} ${cy}h6m-3 -3v6`} stroke={d.color} strokeWidth={2} />;
           }
           if (d.kind === 'egg') {
             // Egg = gold diamond so it stands out from the round player blips.

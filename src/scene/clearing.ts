@@ -36,8 +36,7 @@ const survey = [
   [11, 52],
 ];
 
-export function outline(w: number, h: number): Point[] {
-  let points = survey.map(([x, y]) => ({ x: (x * w) / 100, y: (y * h) / 100 }));
+function smooth(points: Point[]): Point[] {
   // Cut corners twice, keeping the contour inside the authored landmarks.
   for (let pass = 0; pass < 2; pass++) {
     points = points.flatMap((a, i) => {
@@ -53,24 +52,67 @@ export function creekX(w: number, h: number, y: number) {
   return w / 2 - 1220 + 145 * Math.sin(dy / 176) - 55 * Math.sin(dy / 94) + dy * 0.12;
 }
 
+// Use the same pixel grid for the painted bank, bridge decks and foot contact.
+export function creek(w: number, h: number) {
+  const unit = Math.max(3, Math.ceil(Math.max(w, h) / 2048));
+  const bridges = [-325, 430].map((offset) => Math.round((h / 2 + offset) / unit));
+  const river = (row: number) => Math.round(creekX(w, h, row * unit) / unit);
+  const span = (row: number) =>
+    Math.round((57 + 10 * Math.sin((row * unit) / 83) + 7 * Math.cos((row * unit) / 46)) / unit);
+  function wet(x: number, y: number) {
+    const row = Math.floor(y / unit);
+    if (bridges.some((b) => row >= b - 14 && row < b + 17 && Math.abs(x / unit - river(b)) < 46)) return false;
+    return Math.abs(x / unit - river(row)) < span(row) - 1;
+  }
+  return { unit, bridges, river, span, wet };
+}
+
+export function contours(w: number, h: number) {
+  const outer = survey.map(([x, y]) => ({ x: (x * w) / 100, y: (y * h) / 100 }));
+  const local = ([x, y]: number[]) => ({ x: w / 2 + x, y: h / 2 + y });
+  // The northern spur and its detached tip share a sinuous seam. Reverse
+  // the island winding so normals on both banks point into playable grass.
+  const seam = [
+    [340, -565],
+    [510, -600],
+    [700, -540],
+    [890, -475],
+    [1070, -550],
+  ];
+  outer.splice(8, 1, local([310, -835]), ...seam.map(([x, y]) => local([x, y - 92])), local([1130, -890]));
+  const tip = [
+    ...seam.map(([x, y]) => local([x, y + 92])),
+    ...[
+      [1150, -310],
+      [930, -175],
+      [820, -205],
+      [605, -185],
+      [455, -315],
+      [300, -340],
+    ].map(local),
+  ];
+  return [smooth(outer), smooth(tip.reverse())];
+}
+
 // Use the existing spatial hash for every route into the trees (including
 // blink, knockback, AI steering and safe spawns). Fill the exterior, not
 // just a thin fence that can be jumped. Merge adjacent identical spans.
 export class Clearing {
-  readonly path: Point[];
+  readonly paths: Point[][];
   readonly forest: GameObject[] = [];
   constructor(w: number, h: number) {
-    this.path = outline(w, h);
+    this.paths = contours(w, h);
     const step = 8;
     let above = new Map<string, GameObject>();
     for (let top = 0; top < h; top += step) {
       const y = top + step / 2;
       const cuts = [0, w];
-      this.path.forEach((a, i) => {
-        const b = this.path[(i + 1) % this.path.length];
-        if (a.y > y === b.y > y) return;
-        cuts.push(Math.round(a.x + ((y - a.y) * (b.x - a.x)) / (b.y - a.y)));
-      });
+      for (const path of this.paths)
+        path.forEach((a, i) => {
+          const b = path[(i + 1) % path.length];
+          if (a.y > y === b.y > y) return;
+          cuts.push(Math.round(a.x + ((y - a.y) * (b.x - a.x)) / (b.y - a.y)));
+        });
       cuts.sort((a, b) => a - b);
       const row = new Map<string, GameObject>();
       for (let i = 0; i < cuts.length; i += 2) {
@@ -105,23 +147,24 @@ export class Clearing {
       nx = 0,
       ny = 0,
       signed = 0;
-    for (let i = 0; i < this.path.length; i++) {
-      const a = this.path[i],
-        b = this.path[(i + 1) % this.path.length];
-      const dx = b.x - a.x,
-        dy = b.y - a.y,
-        len2 = dx * dx + dy * dy;
-      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / len2));
-      const rx = x - a.x - t * dx,
-        ry = y - a.y - t * dy;
-      const d2 = rx * rx + ry * ry;
-      if (d2 >= best) continue;
-      best = d2;
-      const len = Math.sqrt(len2);
-      nx = -dy / len;
-      ny = dx / len;
-      signed = rx * nx + ry * ny;
-    }
+    for (const path of this.paths)
+      for (let i = 0; i < path.length; i++) {
+        const a = path[i],
+          b = path[(i + 1) % path.length];
+        const dx = b.x - a.x,
+          dy = b.y - a.y,
+          len2 = dx * dx + dy * dy;
+        const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / len2));
+        const rx = x - a.x - t * dx,
+          ry = y - a.y - t * dy;
+        const d2 = rx * rx + ry * ry;
+        if (d2 >= best) continue;
+        best = d2;
+        const len = Math.sqrt(len2);
+        nx = -dy / len;
+        ny = dx / len;
+        signed = rx * nx + ry * ny;
+      }
     return { distance: Math.sign(signed) * Math.sqrt(best), nx, ny };
   }
   inset(x: number, y: number, margin: number) {

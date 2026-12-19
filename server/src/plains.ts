@@ -24,7 +24,6 @@ export function landmarks(w: number, h: number) {
       { x: w / 2 - 860, y: h / 2 },
       { x: w / 2 + 860, y: h / 2 },
     ],
-    canyon: { x: w / 2 + 380, y: h / 2 - 540, width: 640, gap: 144, wall: 96 },
   };
 }
 

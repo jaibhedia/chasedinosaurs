@@ -884,6 +884,20 @@ export class GameScene extends Phaser.Scene {
       if (!spr) return;
 
       const moving = Math.abs(dx) > 0.3 || Math.abs(dy) > 0.3;
+      const wake = sprite.getByName('wake') as Phaser.GameObjects.Graphics;
+      const wet = this.plains.wading(nx, ny);
+      wake.setVisible(wet);
+      spr.anims.timeScale = wet ? 0.55 : 1;
+      if (wet) {
+        const step = Math.floor(this.time.now / 85) % 6;
+        wake.clear().fillStyle(0x369eb4, 0.8).fillRect(-20, 19, 40, 8);
+        wake.fillStyle(0xbaf6ec).fillRect(-14, 25, 28, 3);
+        for (const side of [-1,1]) {
+          const phase = moving ? (step + (side > 0 ? 3 : 0)) % 6 : 0;
+          wake.fillRect(side * (19 + phase * 2) - 4, 21, 8, 3);
+          if (phase) wake.fillRect(side * (17 + phase * 3), 17 - phase * (6 - phase), 3, 3);
+        }
+      }
       const sid = this.getSpriteId(p);
 
       // Humans face where they're heading: the local player's input velocity, a peer's
@@ -1163,6 +1177,7 @@ export class GameScene extends Phaser.Scene {
     const decal = (name: string, c: number, r: number, depth: number, scale: number, alpha = 1) => {
       const x = (c + 0.5) * cell;
       const y = (r + 0.5) * cell;
+      if (name.startsWith('dirt_')) alpha *= 0.24;
       const img = this.add.image(x, y, TS_ENVIRO, name).setOrigin(0.5).setScale(scale).setDepth(depth).setAlpha(alpha);
       const hw = (img.width * scale) / 2, hh = (img.height * scale) / 2;
       this.cullables.push({ obj: img, x0: x - hw, y0: y - hh, x1: x + hw, y1: y + hh, on: true });
@@ -1319,23 +1334,15 @@ export class GameScene extends Phaser.Scene {
     // Keep pickup and terrain footprints accessible without changing the RNG
     // sequence for the rest of the forest.
     const { springs, mud } = terrain(this.mapWidth, this.mapHeight);
-    const { portals, canyon } = landmarks(this.mapWidth, this.mapHeight);
+    const { portals } = landmarks(this.mapWidth, this.mapHeight);
     const clearings = [...pickupLanes(this.mapWidth, this.mapHeight).flat(), ...portals, ...springs, ...mud];
-    const {x,y,width,gap,wall} = canyon;
     const props = objects.filter(o => {
       // Keep a continuous playable route along the treeline and open banks.
       if (this.clearing.edge(o.x+o.width/2, o.y+o.height/2).distance < 150) return false;
       if (Math.abs(o.x+o.width/2-creekX(this.mapWidth,this.mapHeight,o.y)) < 160) return false;
-      // Reserve both mouths and an outside lane around each cliff.
-      if (o.x+o.width > x-140 && o.x < x+width+140 &&
-          o.y+o.height > y-gap/2-wall-100 && o.y < y+gap/2+wall+100) return false;
       return !clearings.some(p => o.x+o.width > p.x-90 && o.x < p.x+90 &&
         o.y+o.height > p.y-68 && o.y < p.y+68);
     });
-    for (const top of [y-gap/2-wall, y+gap/2]) {
-      props.push({id:`cliff-${top}`, x, y:top, width, height:wall, type:'furniture', color:'#975539'});
-      this.add.image(x,top,'plains-cliff').setOrigin(0).setDisplaySize(width,wall).setFlipX(top > y).setDepth(-3);
-    }
     return props.concat(this.clearing.forest);
   }
 
@@ -1957,6 +1964,7 @@ export class GameScene extends Phaser.Scene {
     spr.play(`idle_${sid}_anim`, true);
     if (p.hasEgg) spr.setTint(0xfacc15);
     container.add(spr);
+    container.add(this.add.graphics().setName('wake').setVisible(false));
 
     const nameTag = this.add.text(0, -58, p.character.name, {
       fontSize: '13px', fontFamily: 'Arial', color: '#ffffff',

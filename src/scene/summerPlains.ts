@@ -1,4 +1,5 @@
 import * as Phaser from 'phaser';
+import { creek } from './clearing';
 import {
   collect,
   consume,
@@ -21,7 +22,7 @@ import { getGameSocket } from '@/lib/socketBridge';
 import { audioManager } from '@/utils/audioManager';
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
-const assets = [...Object.keys(items), 'spring', 'mud', 'meteor', 'portal', 'cliff'];
+const assets = [...Object.keys(items), 'spring', 'mud', 'meteor', 'portal'];
 const instructions = {
   'Meteor shower': 'Dodge red circles!',
   'Pickup rush': 'Bonus item near centre!',
@@ -43,7 +44,7 @@ export function terrain(w: number, h: number) {
         [650, 720],
         [1540, 510],
       ]) {
-        if (dx === 1 && dy === -1 && x === 650) continue; // north cliff
+        if (dx === 1 && dy === -1 && x < 1540) continue; // wooded pass
         if (dx === -1 && dy === 1 && x === 1040) continue; // stream
         if (x === 1540 && dy === 1) continue; // southern forest bays
         mud.push({ x: centre.x + dx * x, y: centre.y + dy * y });
@@ -93,6 +94,8 @@ export class SummerPlains {
   private radar: Phaser.GameObjects.Image[];
   private preview: Phaser.GameObjects.Text;
   private inMud = false;
+  private water: ReturnType<typeof creek>;
+  private inWater = false;
   private lastEvent?: string;
   private danger: Phaser.GameObjects.Graphics;
   private rocks: Phaser.GameObjects.Image[] = [];
@@ -106,6 +109,7 @@ export class SummerPlains {
     const { w, h, online, seed } = opts;
     this.state = { ...emptyField(), ...opts.restored };
     this.ground = terrain(w, h);
+    this.water = creek(w, h);
     const plan = planPlains(seed, online, w, h);
     this.points = plan.points;
     this.schedule = plan.schedule;
@@ -124,7 +128,19 @@ export class SummerPlains {
         .setOrigin(0.5, 0)
         .setDepth(-2),
     }));
-    for (const p of this.ground.mud) scene.add.image(p.x, p.y, 'plains-mud').setScale(5).setDepth(-5);
+    for (const p of this.ground.mud) {
+      scene.add.image(p.x, p.y, 'plains-mud').setScale(5).setDepth(-5);
+      scene.add
+        .text(p.x, p.y, 'MUD', {
+          fontFamily: 'VT323',
+          fontSize: '20px',
+          color: '#ffe1a0',
+          stroke: '#54321f',
+          strokeThickness: 4,
+        })
+        .setOrigin(0.5)
+        .setDepth(-4);
+    }
     for (const p of this.ground.springs) scene.add.image(p.x, p.y, 'plains-spring').setScale(4).setDepth(-4);
     this.drops = this.points.map((p) =>
       scene.add
@@ -273,9 +289,14 @@ export class SummerPlains {
     return this.ground.mud.some((m) => ((p.x - m.x) / 110) ** 2 + ((p.y - m.y) / 63) ** 2 < 1);
   }
 
+  wading(x: number, y: number) {
+    return this.water.wet(x, y + 22); // sprite's feet
+  }
+
   speed(p: Player) {
     const item = this.active(p);
     const boost = item === 'pepper' && !p.speedBoostActive ? 1.35 : 1;
+    if (this.wading(p.x, p.y)) return boost * 0.35;
     if (item === 'feather') return boost;
     const muddy = this.onMud(p);
     return boost * (muddy ? (p.character.spriteId === 'tard' ? 0.9 : 0.65) : 1);
@@ -303,7 +324,10 @@ export class SummerPlains {
     this.surge = event?.name === 'Power surge' && event.age >= 0;
     const age = event?.name === 'Meteor shower' ? event.age : -1;
     this.meteors(age, controlled);
-    const muddy = !!me && this.active(me) !== 'feather' && this.onMud(me);
+    const wet = !!me && this.wading(me.x, me.y);
+    if (me && wet && !this.inWater) this.opts.label(me, 'WADING · SLOW', '#baf6ec');
+    this.inWater = wet;
+    const muddy = !!me && !wet && this.active(me) !== 'feather' && this.onMud(me);
     if (me && muddy && !this.inMud) this.opts.label(me, 'MUD · SLOW', '#ffc93c');
     this.inMud = muddy;
     for (const p of controlled) {

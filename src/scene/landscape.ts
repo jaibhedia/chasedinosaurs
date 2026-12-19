@@ -1,10 +1,10 @@
 import * as Phaser from 'phaser';
-import { Clearing, creekX } from './clearing';
+import { Clearing, creek } from './clearing';
 
 // Bake all static foliage and water into one nearest-filtered layer. One art
 // pixel covers three world pixels; only the ripples are drawn each frame.
 export function paintValley(scene: Phaser.Scene, clearing: Clearing, w: number, h: number) {
-  const unit = Math.max(3, Math.ceil(Math.max(w, h) / 2048));
+  const { unit, bridges, river, span: bank } = creek(w, h);
   const width = Math.ceil(w / unit),
     height = Math.ceil(h / unit);
   const key = 'plains-valley';
@@ -63,12 +63,10 @@ export function paintValley(scene: Phaser.Scene, clearing: Clearing, w: number, 
     ctx.fill();
     if (!rnd(3)) tuft(x, y);
   }
-  const river = (y: number) => Math.round(creekX(w, h, y * unit) / unit);
-  const bridges = [Math.round((h / 2 - 325) / unit), Math.round((h / 2 + 430) / unit)];
   const ripples: { x: number; y: number }[] = [];
   for (let y = 0; y < height; y++) {
     const x = river(y);
-    const span = Math.round((57 + 10 * Math.sin((y * unit) / 83) + 7 * Math.cos((y * unit) / 46)) / unit);
+    const span = bank(y);
     const edge = span + rnd(3);
     block(x - edge - 6, y, 2 * edge + 12, 1, '#61903c');
     block(x - edge - 2, y, 2 * edge + 4, 1, '#be995a');
@@ -110,11 +108,13 @@ export function paintValley(scene: Phaser.Scene, clearing: Clearing, w: number, 
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, 0, width, height);
-  for (const [i, p] of clearing.path.entries()) {
-    if (i === 0) ctx.moveTo(p.x / unit, p.y / unit);
-    else ctx.lineTo(p.x / unit, p.y / unit);
+  for (const path of clearing.paths) {
+    for (const [i, p] of path.entries()) {
+      if (i === 0) ctx.moveTo(p.x / unit, p.y / unit);
+      else ctx.lineTo(p.x / unit, p.y / unit);
+    }
+    ctx.closePath();
   }
-  ctx.closePath();
   ctx.clip('evenodd');
   block(0, 0, width, height, '#174630');
   for (let y = -12; y < height + 30; y += 25) {
@@ -125,20 +125,22 @@ export function paintValley(scene: Phaser.Scene, clearing: Clearing, w: number, 
     }
   }
   ctx.restore();
-  clearing.path.forEach((p, i) => {
-    const q = clearing.path[(i + 1) % clearing.path.length];
-    const dx = q.x - p.x,
-      dy = q.y - p.y,
-      len = Math.hypot(dx, dy);
-    for (let k = 0; k < len; k += 28 + rnd(30)) {
-      const x = (p.x + (dx * k) / len) / unit,
-        y = (p.y + (dy * k) / len) / unit;
-      const size = 19 + rnd(23),
-        offset = size * 0.32;
-      tree(x + (dy * offset) / len, y - (dx * offset) / len, size, true);
-      if (!rnd(3)) tuft(x - (dy * 12) / len, y + (dx * 12) / len);
-    }
-  });
+  for (const path of clearing.paths)
+    path.forEach((p, i) => {
+      const q = path[(i + 1) % path.length];
+      const dx = q.x - p.x,
+        dy = q.y - p.y,
+        len = Math.hypot(dx, dy);
+      for (let k = 0; k < len; k += 28 + rnd(30)) {
+        const x = (p.x + (dx * k) / len) / unit,
+          y = (p.y + (dy * k) / len) / unit;
+        const size = 19 + rnd(23),
+          offset = size * 0.32;
+        tree(x + (dy * offset) / len, y - (dx * offset) / len, size, true);
+        if ((p.x > w / 2 + 280 && p.x < w / 2 + 1160 && p.y < h / 2) || !rnd(3))
+          tuft(x - (dy * 12) / len, y + (dx * 12) / len);
+      }
+    });
   texture.refresh();
   texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
   scene.add.image(0, 0, key).setOrigin(0).setScale(unit).setDepth(-6);
