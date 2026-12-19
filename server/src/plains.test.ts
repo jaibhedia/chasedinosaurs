@@ -54,9 +54,9 @@ test('match plans cap events and appearances, including unclaimed and rush drops
     const { w, h } = online ? ONLINE_SIZE : { w: 4672, h: 2752 };
     for (let seed = 0; seed < 100000; seed += 733) {
       const { schedule, points } = planPlains(seed, online, w, h);
-      assert.ok(schedule.length >= 1 && schedule.length <= (online ? 2 : 1));
+      assert.ok(schedule.length <= (online ? 2 : 1));
       if (online) counts.add(schedule.length);
-      times.add(schedule[0].start);
+      if (schedule.length) times.add(schedule[0].start);
       assert.equal(new Set(schedule.map((e) => e.name)).size, schedule.length);
       for (const e of schedule) {
         assert.equal(eventAt(schedule, e.start - 3000)?.age, -3000);
@@ -75,8 +75,21 @@ test('match plans cap events and appearances, including unclaimed and rush drops
       }
     }
   }
-  assert.deepEqual(counts, new Set([1, 2]));
+  assert.deepEqual(counts, new Set([0, 1, 2]));
   assert.ok(times.size > 20);
+});
+
+test('roughly three quarters of seeds have events, with the same plan on rejoin', () => {
+  for (const online of [false, true]) {
+    let played = 0;
+    for (let i = 0; i < 4096; i++) {
+      const seed = 1797700000000 + i * 173;
+      const { schedule } = planPlains(seed, online, 5760, 3584);
+      if (schedule.length) played++;
+      if (i % 97 === 0) assert.deepEqual(planPlains(seed, online, 5760, 3584).schedule, schedule);
+    }
+    assert.ok(Math.abs(played / 4096 - 0.75) < 0.025);
+  }
 });
 
 test('both portal mouths lock for the entire room for two seconds', () => {

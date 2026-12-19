@@ -13,7 +13,7 @@ everyone else hunts them. Whoever is holding it when the timer hits zero wins.
 - Wade through the western stream at 35% speed or take either bridge at full speed.
   Cut through the winding bamboo pass or circle the grove. Amber rifts link the
   east and west gates. Both close for two seconds after a crossing.
-- One event per solo round, one or two online. Meteor strikes and hot craters knock
+- Each round has a 75% chance of events: one in solo, one or two online. Meteor strikes and hot craters knock
   you back and stun you for one second. Dodge the glowing cracks, race for the bonus
   item near centre during Pickup Rush, or enjoy double recharge during Power Surge.
   Up to three regular pickups share the whole map. Each site spawns at most twice.

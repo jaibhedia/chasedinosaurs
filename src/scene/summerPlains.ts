@@ -22,7 +22,8 @@ import { getGameSocket } from '@/lib/socketBridge';
 import { audioManager } from '@/utils/audioManager';
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
-const assets = [...Object.keys(items), 'spring', 'glow', 'meteor', 'embers', 'magma', 'bamboo'];
+const assets = [...Object.keys(items), 'spring', 'glow', 'meteor', 'bamboo'];
+type Strike = Point & { at: number; scale: number; frame: number; drift: number };
 const mudFrame = { frameWidth: 80, frameHeight: 48 };
 const instructions = {
   'Meteor shower': 'Dodge strikes and hot lava!',
@@ -30,6 +31,11 @@ const instructions = {
   'Power surge': 'Powers recharge 2× faster!',
 };
 export function preloadPlains(scene: Phaser.Scene) {
+  for (const key of ['magma', 'embers'])
+    scene.load.spritesheet(`plains-${key}`, `${import.meta.env.BASE_URL}assets/plains/${key}.png`, {
+      frameWidth: 64,
+      frameHeight: 64,
+    });
   scene.load.spritesheet('plains-portal', `${import.meta.env.BASE_URL}assets/plains/portal.png`, {
     frameWidth: 48,
     frameHeight: 64,
@@ -74,6 +80,7 @@ interface Options {
   uid: string;
   restored?: FieldState;
   jump: (player: Player, range: number) => void;
+  airborne: (player: Player) => boolean;
   transit: (player: Player, exit: Point) => void;
   impact: (player: Player, origin: Point) => void;
   inClearing: (point: Point) => boolean;
@@ -108,7 +115,8 @@ export class SummerPlains {
   private lastEvent?: string;
   private hazards: { ground: Phaser.GameObjects.Image; rock: Phaser.GameObjects.Image }[] = [];
   private hits = new Set<string>();
-  private waves: Point[][] = [];
+  private strikes?: Strike[];
+  private craterPixels: Uint8ClampedArray;
   private stuns = new Map<string, number>();
   private prints = new Map<string, Point & { water: boolean; left: number; until: number }>();
   surge = false;
@@ -166,6 +174,10 @@ export class SummerPlains {
       );
       return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
     });
+    canvas.width = 512;
+    canvas.height = 64;
+    ctx.drawImage(scene.textures.get('plains-magma').getSourceImage() as HTMLImageElement, 0, 0);
+    this.craterPixels = ctx.getImageData(0, 0, 512, 64).data;
     for (const p of this.ground.springs) scene.add.image(p.x, p.y, 'plains-spring').setScale(4).setDepth(-4);
     this.drops = this.points.map((p) =>
       scene.add
@@ -233,7 +245,14 @@ export class SummerPlains {
 
   use = () => {
     const store = useGameStore.getState();
-    if (!this.me || this.stunned(this.me) || store.paused || store.gamePhase !== 'playing') return;
+    if (
+      !this.me ||
+      this.stunned(this.me) ||
+      this.opts.airborne(this.me) ||
+      store.paused ||
+      store.gamePhase !== 'playing'
+    )
+      return;
     const { online, roomCode, seed, uid } = this.opts;
     const bag = this.state.bags[uid];
     if (!bag?.held || bag.until > this.elapsed) return;
@@ -250,6 +269,12 @@ export class SummerPlains {
 
   reach(p: Player) {
     return this.active(p) === 'magnet' ? MAGNET_REACH : 0;
+  }
+
+  remoteLift(p: Player) {
+    const bag = this.state.bags[p.userId ?? ''];
+    if (bag?.active !== 'mushroom' || bag.until <= this.elapsed) return 0;
+    return jumpHeight(1 - (bag.until - this.elapsed) / items.mushroom.ms);
   }
 
   private travel(p: Player, index: number) {
@@ -308,7 +333,7 @@ export class SummerPlains {
       // Wisps drifting off the fracture.
       for (let n = 0; n < 16; n++) {
         const rise = (tick + 13 * n) % 59;
-        const x = (n%2 ? -1 : 1) * Math.round(21 + 5 * Math.sin(n + tick / 8)) * 2;
+        const x = (n % 2 ? -1 : 1) * Math.round(21 + 5 * Math.sin(n + tick / 8)) * 2;
         const y = 12 - rise * 2;
         aura.fillStyle(n % 3 ? 0xfff4ba : 0xffb638, Math.sin((Math.PI * rise) / 59));
         aura.fillRect(x, y, 2, 2);
@@ -316,7 +341,7 @@ export class SummerPlains {
       }
     });
     for (const p of this.controlled) {
-      if (this.stunned(p)) continue;
+      if (this.stunned(p) || this.opts.airborne(p)) continue;
       const index = this.portals.findIndex((g) => distance(g, p) <= 42);
       if (index < 0) {
         this.insideGate.delete(p.id);
@@ -425,15 +450,15 @@ export class SummerPlains {
     this.surge = event?.name === 'Power surge' && event.age >= 0;
     const shower = this.schedule.find((e) => e.name === 'Meteor shower');
     if (shower) this.meteors(t - shower.start, controlled);
-    for (const p of players) this.trail(p, t);
-    const wet = !!me && this.wading(me.x, me.y);
+    for (const p of players) if (!this.opts.airborne(p)) this.trail(p, t);
+    const wet = !!me && !this.opts.airborne(me) && this.wading(me.x, me.y);
     if (me && wet && !this.inWater) this.opts.label(me, 'WADING · SLOW', '#baf6ec');
     this.inWater = wet;
-    const muddy = !!me && !wet && this.active(me) !== 'feather' && this.onMud(me);
+    const muddy = !!me && !wet && !this.opts.airborne(me) && this.active(me) !== 'feather' && this.onMud(me);
     if (me && muddy && !this.inMud) this.opts.label(me, 'MUD · SLOW', '#ffc93c');
     this.inMud = muddy;
     for (const p of controlled) {
-      if (this.stunned(p)) continue;
+      if (this.stunned(p) || this.opts.airborne(p)) continue;
       if (t < (this.jumpReady.get(p.id) ?? 0)) continue;
       if (this.ground.springs.some((s) => distance(s, p) < 39)) {
         this.jumpReady.set(p.id, t + 1400);
@@ -482,6 +507,7 @@ export class SummerPlains {
       if (
         dist > 54 ||
         this.stunned(me) ||
+        this.opts.airborne(me) ||
         this.state.bags[uid]?.held ||
         this.active(me) ||
         t - this.requestAt < 140
@@ -520,63 +546,91 @@ export class SummerPlains {
     }
   }
 
-  // Three telegraphed waves. Sample a world-space lattice, not the camera or a
-  // client's player positions: all peers must see the same impact locations.
-  private planWave(wave: number) {
+  // The clock, camera and player positions never enter the random sequence.
+  private planShower() {
     const { w, h, seed } = this.opts;
-    const points: Point[] = [];
-    for (let x = (w / 2) % 560; x < w; x += 560) {
-      for (let y = (h / 2) % 520; y < h; y += 520) {
-        const a = (seed % 631) + x * 7 + y * 13 + wave * 41;
-        const point = { x: x + Math.round(130 * Math.cos(a)), y: y + Math.round(110 * Math.sin(a)) };
-        if (this.opts.inClearing(point)) points.push(point);
-      }
+    let state = seed >>> 0;
+    const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296;
+    const points: Strike[] = [];
+    const count = Math.round((w * h) / 190000);
+    for (let attempt = 0; attempt < count * 24 && points.length < count; attempt++) {
+      const point = {
+        x: Math.round(random() * w),
+        y: Math.round(random() * h),
+        at: 1800 + Math.floor(random() * 7200),
+        scale: 3 + Math.floor(random() * 3),
+        frame: Math.floor(random() * 8),
+        drift: 0.25 + random() * 0.55,
+      };
+      if (!this.opts.inClearing(point)) continue;
+      // Leave a way around simultaneous craters, even when they are large.
+      if (
+        points.some(
+          (q) => Math.abs(q.at - point.at) < 2600 && distance(q, point) < (q.scale + point.scale) * 30 + 60,
+        )
+      )
+        continue;
+      points.push(point);
     }
     return points;
+  }
+
+  private inCrater(p: Point, crater: Strike) {
+    const x = Math.floor((p.x - crater.x) / crater.scale + 32);
+    const y = Math.floor((p.y - crater.y) / crater.scale + 32);
+    if (x < 0 || x >= 64 || y < 0 || y >= 64) return false;
+    return this.craterPixels[(y * 512 + crater.frame * 64 + x) * 4 + 3] > 0;
   }
 
   private meteors(age: number, players: Player[]) {
     if (age < 0) return;
     const view = this.scene.cameras.main.worldView;
     let n = 0;
-    // The previous wave can still burn while the next one is falling.
-    for (let wave = 0; wave < 3; wave++) {
-      const sinceHit = age - wave * 3000 - 2000;
-      if (sinceHit < -2000 || sinceHit >= 2600) continue;
-      const points = (this.waves[wave] ??= this.planWave(wave));
-      for (const point of points) {
-        if (sinceHit >= 0) {
-          for (const p of players) {
-            if (distance(point, p) > 112 || p.isInvincible || this.active(p) === 'shell' || this.stunned(p))
-              continue;
-            const key = `${wave}:${point.x}:${point.y}:${p.id}`;
-            if (this.hits.has(key)) continue;
-            this.hits.add(key);
-            this.stuns.set(p.id, this.elapsed + 1000);
-            this.opts.impact(p, point);
-            this.opts.label(p, 'STUNNED!', '#ffc93c');
-          }
+    this.strikes ??= this.planShower();
+    for (const point of this.strikes) {
+      const sinceHit = age - point.at;
+      if (sinceHit < -1800 || sinceHit >= 2600) continue;
+      if (sinceHit >= 0) {
+        for (const p of players) {
+          if (
+            !this.inCrater(p, point) ||
+            p.isInvincible ||
+            this.active(p) === 'shell' ||
+            this.stunned(p) ||
+            this.opts.airborne(p)
+          )
+            continue;
+          const key = `${point.at}:${point.x}:${point.y}:${p.id}`;
+          if (this.hits.has(key)) continue;
+          this.hits.add(key);
+          this.stuns.set(p.id, this.elapsed + 1000);
+          this.opts.impact(p, point);
+          this.opts.label(p, 'STUNNED!', '#ffc93c');
         }
-        if (
-          point.x < view.left - 120 ||
-          point.x > view.right + 120 ||
-          point.y < view.top - 120 ||
-          point.y > view.bottom + 120
-        )
-          continue;
-        const { x: cx, y: cy } = point;
-        const { ground, rock } = this.hazards[n++] ?? this.addHazard();
-        const hot = sinceHit >= 0;
-        const pulse = 0.88 + 0.12 * Math.cos(sinceHit / 83);
-        ground
-          .setTexture(hot ? 'plains-magma' : 'plains-embers')
-          .setPosition(cx, cy)
-          .setVisible(true)
-          .setAlpha(hot ? pulse * Math.min(1, (2600 - sinceHit) / 350) : pulse)
-          .setTint(hot && sinceHit < 130 ? 0xfffda0 : 0xffffff);
-        const fall = Math.max(0, -sinceHit) * 0.27;
-        rock.setPosition(cx + fall * 0.5, cy - fall).setVisible(!hot);
       }
+      if (
+        point.x < view.left - 160 ||
+        point.x > view.right + 160 ||
+        point.y < view.top - 160 ||
+        point.y > view.bottom + 160
+      )
+        continue;
+      const { x: cx, y: cy } = point;
+      const { ground, rock } = this.hazards[n++] ?? this.addHazard();
+      const hot = sinceHit >= 0;
+      const pulse = 0.88 + 0.12 * Math.cos(sinceHit / 83);
+      ground
+        .setTexture(hot ? 'plains-magma' : 'plains-embers', point.frame)
+        .setScale(point.scale)
+        .setPosition(cx, cy)
+        .setVisible(true)
+        .setAlpha(hot ? pulse * Math.min(1, (2600 - sinceHit) / 350) : pulse)
+        .setTint(hot && sinceHit < 130 ? 0xfffda0 : 0xffffff);
+      const fall = Math.max(0, -sinceHit) * 0.27;
+      rock
+        .setPosition(cx + fall * point.drift, cy - fall)
+        .setScale(point.scale - 1)
+        .setVisible(!hot);
     }
     for (; n < this.hazards.length; n++) {
       this.hazards[n].ground.setVisible(false);
@@ -592,4 +646,8 @@ export class SummerPlains {
     this.hazards.push(hazard);
     return hazard;
   }
+}
+
+export function jumpHeight(progress: number) {
+  return Math.round(4 * 82 * progress * (1 - progress));
 }

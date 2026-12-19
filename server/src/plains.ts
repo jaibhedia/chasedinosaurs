@@ -104,6 +104,9 @@ export function planPlains(seed: number, online: boolean, w: number, h: number) 
   lane(centre, 2500);
   lane(middle, 4500 + roll(2200));
   lane(outer, 7200 + roll(2500));
+  // Reserve one quarter of seeds for quiet rounds. Roll after the regular
+  // lanes so event availability cannot shift their timings or item types.
+  if (roll(4) === 0) schedule.length = 0;
   const rush = schedule.find((e) => e.name === 'Pickup rush');
   if (rush)
     site(extra[roll(2)]).spawns.push({
