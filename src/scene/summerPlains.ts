@@ -22,13 +22,15 @@ import { getGameSocket } from '@/lib/socketBridge';
 import { audioManager } from '@/utils/audioManager';
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
-const assets = [...Object.keys(items), 'spring', 'mud', 'meteor', 'portal'];
+const assets = [...Object.keys(items), 'spring', 'glow', 'meteor', 'portal'];
+const mudFrame = { frameWidth: 80, frameHeight: 48 };
 const instructions = {
   'Meteor shower': 'Dodge red circles!',
   'Pickup rush': 'Bonus item near centre!',
   'Power surge': 'Powers recharge 2× faster!',
 };
 export function preloadPlains(scene: Phaser.Scene) {
+  scene.load.spritesheet('plains-mud', `${import.meta.env.BASE_URL}assets/plains/mud.png`, mudFrame);
   for (const id of assets) scene.load.image(`plains-${id}`, `${import.meta.env.BASE_URL}assets/plains/${id}.png`);
 }
 
@@ -84,6 +86,7 @@ export class SummerPlains {
   private portals: Point[];
   private gates: {
     sprite: Phaser.GameObjects.Image;
+    glow: Phaser.GameObjects.Image;
     label: Phaser.GameObjects.Text;
     aura: Phaser.GameObjects.Graphics;
   }[];
@@ -94,6 +97,7 @@ export class SummerPlains {
   private radar: Phaser.GameObjects.Image[];
   private preview: Phaser.GameObjects.Text;
   private inMud = false;
+  private mudMasks: Uint8ClampedArray[];
   private water: ReturnType<typeof creek>;
   private inWater = false;
   private lastEvent?: string;
@@ -115,7 +119,16 @@ export class SummerPlains {
     this.schedule = plan.schedule;
     this.portals = landmarks(w, h).portals;
     this.gates = this.portals.map((p) => ({
-      sprite: scene.add.image(p.x, p.y, 'plains-portal').setScale(3).setDepth(-3),
+      sprite: scene.add
+        .image(p.x, p.y, 'plains-portal')
+        .setOrigin(0.5, 48 / 64)
+        .setScale(3)
+        .setDepth(-3),
+      glow: scene.add
+        .image(p.x, p.y - 54, 'plains-glow')
+        .setScale(3)
+        .setDepth(-3.5)
+        .setBlendMode(Phaser.BlendModes.ADD),
       aura: scene.add.graphics({ x: p.x, y: p.y }).setDepth(-2.5),
       label: scene.add
         .text(p.x, p.y + 54, '', {
@@ -128,19 +141,27 @@ export class SummerPlains {
         .setOrigin(0.5, 0)
         .setDepth(-2),
     }));
-    for (const p of this.ground.mud) {
-      scene.add.image(p.x, p.y, 'plains-mud').setScale(5).setDepth(-5);
-      scene.add
-        .text(p.x, p.y, 'MUD', {
-          fontFamily: 'VT323',
-          fontSize: '20px',
-          color: '#ffe1a0',
-          stroke: '#54321f',
-          strokeThickness: 4,
-        })
-        .setOrigin(0.5)
-        .setDepth(-4);
-    }
+    // Cache the individual silhouettes once, avoiding texture reads during movement.
+    const canvas = document.createElement('canvas');
+    canvas.width = mudFrame.frameWidth;
+    canvas.height = mudFrame.frameHeight;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+    this.mudMasks = this.ground.mud.map((p, i) => {
+      const { frame } = scene.add.image(p.x, p.y, 'plains-mud', i).setScale(3).setDepth(-5);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(
+        frame.source.image as HTMLImageElement,
+        frame.cutX,
+        frame.cutY,
+        canvas.width,
+        canvas.height,
+        0,
+        0,
+        canvas.width,
+        canvas.height,
+      );
+      return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    });
     for (const p of this.ground.springs) scene.add.image(p.x, p.y, 'plains-spring').setScale(4).setDepth(-4);
     this.drops = this.points.map((p) =>
       scene.add
@@ -234,36 +255,25 @@ export class SummerPlains {
 
   private updateGates(t: number) {
     const remaining = Math.max(0, Math.ceil((this.state.gateUntil - t) / 1000));
-    this.gates.forEach(({ sprite, label, aura }, i) => {
+    this.gates.forEach(({ sprite, label, aura, glow }, i) => {
       sprite.setTint(remaining ? 0x716b80 : 0xffffff);
       label.setText(remaining ? `${remaining}s` : i ? '← West gate' : 'East gate →');
       aura.clear();
-      if (remaining || !this.scene.cameras.main.worldView.contains(sprite.x, sprite.y)) return;
+      glow.setAlpha(remaining ? 0 : 0.67 + 0.22 * Math.sin(t / 490));
+      if (remaining) return;
       const tick = Math.floor(t / 85);
-      const pulse = tick % 19;
-      const shimmer = 0.13 + 0.07 * Math.sin(tick * 0.33);
-      aura.fillStyle(0xb562ff, shimmer).fillEllipse(0, 0, 143, 120);
-      // Orbiting runes, a stepped violet ripple and a rising trail of embers.
-      aura.fillStyle(0xc798ff, (19 - pulse) / 24);
-      for (let n = 0; n < 60; n++) {
-        const a = (n * Math.PI) / 30;
-        aura.fillRect(
-          Math.round(Math.cos(a) * (19 + pulse * 0.45)) * 3,
-          Math.round(Math.sin(a) * (16 + pulse * 0.34)) * 3,
-          3,
-          3,
-        );
+      // Light spills up from the threshold. Motes drift beyond the arch and fade.
+      for (let row = 0; row < 28; row++) {
+        aura.fillStyle(0xc985ff, (1 - row / 28) ** 2 * (0.65 + 0.22 * Math.sin(t / 490)));
+        aura.fillRect(-27, 9 - row * 3, 54, 3);
       }
-      for (let n = 0; n < 12; n++) {
-        const a = (n * Math.PI) / 6 + tick * 0.11;
-        const r = 8 + Math.sin(tick * 0.18 + n) * 2;
-        aura.fillStyle(n % 3 ? 0xd89aff : 0x9afaff, 0.9);
-        aura.fillRect(Math.round(Math.cos(a) * r) * 3, Math.round(Math.sin(a) * r * 0.82) * 3, 3, 3);
-        const rise = (tick + 7 * n) % 26;
-        const x = Math.round(Math.sin(n * 3.7 + tick * 0.04) * 16) * 3;
-        aura.fillStyle(n % 2 ? 0xedcfff : 0x96eeff, 1 - rise / 28);
-        aura.fillRect(x, -rise * 3, 3, 3);
-        if (rise >= 7 && rise <= 10) aura.fillRect(x - 3, -rise * 3, 9, 3).fillRect(x, -rise * 3 - 3, 3, 9);
+      for (let n = 0; n < 30; n++) {
+        const rise = (tick + 13 * n) % 59;
+        const x = Math.round(Math.sin(n * 7.15) * (n % 2 ? 8 : 34) + 2 * Math.sin(n + tick / 8)) * 3;
+        const y = 18 - rise * 3;
+        aura.fillStyle(n % 3 ? 0xf8deff : 0x91faff, Math.sin((Math.PI * rise) / 59));
+        aura.fillRect(x, y, 3, 3);
+        if ((rise + n) % 31 < 3) aura.fillRect(x - 3, y, 9, 3).fillRect(x, y - 3, 3, 9);
       }
     });
     for (const p of this.controlled) {
@@ -286,7 +296,15 @@ export class SummerPlains {
   }
 
   private onMud(p: Player) {
-    return this.ground.mud.some((m) => ((p.x - m.x) / 110) ** 2 + ((p.y - m.y) / 63) ** 2 < 1);
+    const { frameWidth: w, frameHeight: h } = mudFrame;
+    return this.ground.mud.some((m, i) => {
+      const x = Math.floor((p.x - m.x) / 3 + w / 2),
+        y = Math.floor((p.y + 22 - m.y) / 3 + h / 2);
+      if (x < 2 || y < 2 || x >= w - 2 || y >= h - 2) return false;
+      // Ignore detached flecks and the grass fringe at the edge.
+      const alpha = (offset: number) => this.mudMasks[i][4 * (y * w + x + offset) + 3];
+      return !!(alpha(0) && alpha(-2) && alpha(2) && alpha(-2 * w) && alpha(2 * w));
+    });
   }
 
   wading(x: number, y: number) {
