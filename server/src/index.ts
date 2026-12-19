@@ -753,6 +753,23 @@ io.on('connection', (socket: Socket<any, any, any, SocketData>) => {
     }
   });
 
+  socket.on('plains', (payload: any) => {
+    const rc = payload?.roomCode;
+    if (!isRoomMember(socket, rc) || !rateOk(`${socket.id}:plains`, 15, 1000)) return;
+    const match = rooms.get(rc)?.match;
+    if (!match || match.startAt !== payload.seed || !socket.data.userId) return;
+    const { action, index } = payload;
+    const forAgent = action === 'gate' && typeof payload.bot === 'string' && /^agent_[0-2]$/.test(payload.bot);
+    const uid = forAgent ? payload.bot : socket.data.userId;
+    const changed = (action === 'use' || action === 'collect' || action === 'gate') &&
+      match.fieldAction(uid, action, index);
+    // One ordered inventory snapshot settles competing claims and supports rejoin.
+    const snapshot = { seed: match.startAt, field: match.field,
+      transit: changed && action === 'gate' ? {uid, index} : undefined };
+    if (changed) io.to(rc).emit('plains', snapshot);
+    else socket.emit('plains', snapshot);
+  });
+
   /** A player (or a bot someone steers) used a power: relay it so everyone sees and feels it. */
   socket.on('power-used', (payload: any) => {
     const rc = payload?.roomCode;
@@ -762,7 +779,8 @@ io.on('connection', (socket: Socket<any, any, any, SocketData>) => {
     if (userId !== socket.data.userId && !userId.startsWith('agent_')) return;
     const type = cleanStr(payload.type, 16);
     if (!['speed-boost', 'earthquake', 'shield', 'teleport'].includes(type)) return;
-    socket.to(rc).emit('power-used', { userId, type, x: cleanNum(payload.x, -1e5, 1e5), y: cleanNum(payload.y, -1e5, 1e5) });
+    socket.to(rc).emit('power-used', { userId, type, angle: cleanNum(payload.angle, -Math.PI, Math.PI),
+      x: cleanNum(payload.x, -1e5, 1e5), y: cleanNum(payload.y, -1e5, 1e5) });
   });
 
   /** Clock sync: clients estimate their offset from the server's clock. */

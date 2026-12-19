@@ -13,6 +13,9 @@
  * latency. See ROADMAP.md (M5) for moving the simulation itself server-side.
  */
 
+import { collect, consume, emptyField, enterGate, landmarks, MAGNET_REACH, ONLINE_SIZE, planPlains } from './plains';
+
+const { portals } = landmarks(ONLINE_SIZE.w, ONLINE_SIZE.h);
 /** Online match length. Must match ONLINE_GAME_DURATION in src/scene/gameShared.ts. */
 export const MATCH_SECONDS = 120;
 export const COUNTDOWN_MS = 3000;
@@ -82,8 +85,25 @@ export class Match {
   private steals = new Map<string, number>();
   private heldMs = new Map<string, number>();
   ended = false;
+  readonly field = emptyField();
+  readonly plan: ReturnType<typeof planPlains>;
+
+  fieldAction(uid: string, action: 'collect' | 'use' | 'gate', index: number, now = Date.now()) {
+    if (this.ended || now < this.playAt || now > this.endAt) return false;
+    const t = now - this.playAt;
+    if (action === 'use') return consume(this.field, uid, t);
+    const pos = this.positions.get(uid);
+    if (!pos || now - pos.t > STALE_MS) return false;
+    if (action === 'gate') {
+      if (!enterGate(this.field, portals, index, pos, t, LATENCY_SLACK)) return false;
+      Object.assign(pos, portals[1-index]);
+      return true;
+    }
+    return collect(this.field, uid, index, t, pos, this.plan.points, 54 + LATENCY_SLACK);
+  }
 
   constructor(startAt: number) {
+    this.plan = planPlains(startAt, true, ONLINE_SIZE.w, ONLINE_SIZE.h);
     this.startAt = startAt;
     this.playAt = startAt + COUNTDOWN_MS;
     this.endAt = this.playAt + MATCH_SECONDS * 1000;
@@ -108,7 +128,9 @@ export class Match {
     // A shield only protects the holder; it doesn't stop its owner grabbing the egg
     // (their client drops the shield when they do).
     if (!me || now - me.t > STALE_MS) return null;
-    const reach = TAG_REACH + LATENCY_SLACK;
+    const bag = this.field.bags[claimer];
+    const magnet = bag?.active === 'magnet' && now - this.playAt < bag.until;
+    const reach = TAG_REACH + LATENCY_SLACK + (magnet ? MAGNET_REACH : 0);
 
     if (this.holder === null) {
       // Every client derives the same spawn point, so the first claim tells us where it is.
