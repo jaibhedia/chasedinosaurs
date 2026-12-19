@@ -689,13 +689,27 @@ export class GameScene extends Phaser.Scene {
       restored: restored?.plains?.field,
       jump: (p, range) => this.leap(p, range),
       transit: (p, exit) => {
-        this.spawnPulse(p.x,p.y,0x5fcde4,50,10,0.8,220);
+        const direction = Math.sign(exit.x-p.x);
         p.x = exit.x;
         p.y = exit.y;
         useGameStore.getState().updatePlayer(p.id, exit);
         this.spawnSparkBurst(p.x,p.y,0x5fcde4,16,80,320);
-        if (p.id === 'player') audioManager.play('power-use');
+        const body=this.playerSprites[p.id]?.getByName('dino') as Phaser.GameObjects.Sprite;
+        if(body){
+          body.setScale(SPRITE_SCALE*0.45,SPRITE_SCALE*1.2);
+          this.tweens.add({targets:body,scaleX:SPRITE_SCALE,scaleY:SPRITE_SCALE,duration:135,ease:'Quad.Out'});
+        }
+        if (p.id === 'player') {
+          audioManager.play('power-use');
+          // Only the rendered world swishes; controls and simulation never pause.
+          if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+            this.game.canvas.animate([
+              {transform:`scale(1.05) translateX(${direction*2}%)`,filter:'blur(3px) brightness(1.32)'},
+              {transform:'scale(1) translateX(0)',filter:'none'}
+            ],{duration:115,easing:'ease-out'});
+        }
       },
+      inClearing: ({x,y})=>this.clearing.edge(x,y).distance>85,
       impact: (p, origin) => {
         const angle = Math.atan2(p.y-origin.y, p.x-origin.x);
         this.knockAway(p, angle, 700);
@@ -884,6 +898,16 @@ export class GameScene extends Phaser.Scene {
       if (!spr) return;
 
       const moving = Math.abs(dx) > 0.3 || Math.abs(dy) > 0.3;
+      const stun = this.plains.stunRemaining(p);
+      spr.setAngle(stun>0 ? 12 : stun>-180 ? 9*Math.sin(stun/14) : 0);
+      const stars=sprite.getByName('stun') as Phaser.GameObjects.Graphics;
+      stars.clear();
+      if(stun>0)for(let i=0;i<3;i++){
+        const a=stun/125+i*2*Math.PI/3;
+        const x=Math.round(29*Math.cos(a)),y=Math.round(-47+7*Math.sin(a));
+        stars.fillStyle(0xffc833).fillRect(x-6,y-2,12,4).fillRect(x-2,y-6,4,12);
+        stars.fillStyle(0xffffb3).fillRect(x-2,y-2,4,4);
+      }
       const wake = sprite.getByName('wake') as Phaser.GameObjects.Graphics;
       const wet = this.plains.wading(nx, ny);
       wake.setVisible(wet);
@@ -1965,6 +1989,7 @@ export class GameScene extends Phaser.Scene {
     if (p.hasEgg) spr.setTint(0xfacc15);
     container.add(spr);
     container.add(this.add.graphics().setName('wake').setVisible(false));
+    container.add(this.add.graphics().setName('stun'));
 
     const nameTag = this.add.text(0, -58, p.character.name, {
       fontSize: '13px', fontFamily: 'Arial', color: '#ffffff',
@@ -2573,6 +2598,11 @@ export class GameScene extends Phaser.Scene {
   private updateMovement(dt: number) {
     const human = this.gsPlayers.find(p => p.id === 'player');
     if (!human || this.spectating) return;
+    if(this.plains.stunned(human)){
+      this.playerVelocity[human.id]={vx:0,vy:0};
+      audioManager.stopRunning();
+      return;
+    }
     const speedMul = human.speedBoostActive ? SPEED_BOOST_MULT : 1.0;
     const infernoMul = this.isInInfernoSlowZone(human.x, human.y, PLAYER_SIZE) ? 0.72 : 1;
     const eggMul = human.hasEgg ? EGG_HOLDER_SPEED_MULT : 1;
@@ -2832,6 +2862,7 @@ export class GameScene extends Phaser.Scene {
     const lockOn = this.difficulty === 'easy' ? 45 : this.difficulty === 'hard' ? 130 : 90;
 
     for (const bot of bots) {
+      if(this.plains.stunned(bot))continue;
       const mind = this.mindOf(bot);
       const speedMul = bot.speedBoostActive ? SPEED_BOOST_MULT : 1.0;
       const slowMul = bot.slowedUntil && bot.slowedUntil > now ? 0.3 : 1.0;
@@ -3264,6 +3295,7 @@ export class GameScene extends Phaser.Scene {
     const canSteal = now >= this.eggGraceUntil && now - this.lastTagTime >= TAG_COOLDOWN;
 
     const tryClaim = (p: Player) => {
+      if(this.plains.stunned(p))return;
       const tagDist = Math.max(TAG_DISTANCE, PLAYER_SIZE * 2.2) + this.plains.reach(p);
       if (p.hasEgg) return;
       if (eggPos) {
@@ -3294,6 +3326,7 @@ export class GameScene extends Phaser.Scene {
       const eggPos = store.eggPosition;
       if (eggPos) {
         for (const p of this.gsPlayers) {
+          if(this.plains.stunned(p))continue;
           if (Math.hypot(p.x - eggPos.x, p.y - eggPos.y) <= effectiveTagDistance + this.plains.reach(p)) {
             p.hasEgg = true;
             p.eggHoldCount = (p.eggHoldCount || 0) + 1;
@@ -3326,6 +3359,7 @@ export class GameScene extends Phaser.Scene {
     const others = this.gsPlayers.filter((p) => !p.hasEgg);
 
     for (const target of others) {
+      if(this.plains.stunned(target))continue;
       // Same-frame retake protection: previous holder can't instantly snatch back.
       if (
         this.tagBackBlock &&
@@ -3574,7 +3608,7 @@ export class GameScene extends Phaser.Scene {
     }
     if (this.currentPhase !== 'playing' || (useGameStore.getState().paused && !this.isOnlineMp)) return;
     const hp = this.gsPlayers.find((p) => p.id === 'player');
-    if (hp && !this.spectating && hp.powerUpReady && !hp.powerUpActive && !hp.powerUpCooldown) {
+    if (hp && !this.plains.stunned(hp) && !this.spectating && hp.powerUpReady && !hp.powerUpActive && !hp.powerUpCooldown) {
       this.powerRequestAt = 0;
       this.activatePowerUp(hp);
     }

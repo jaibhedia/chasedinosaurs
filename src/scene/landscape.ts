@@ -146,8 +146,46 @@ export function paintValley(scene: Phaser.Scene, clearing: Clearing, w: number, 
   scene.add.image(0, 0, key).setOrigin(0).setScale(unit).setDepth(-6);
   const glints = scene.add.graphics().setDepth(-5.9);
   const visible = ripples.filter((p) => clearing.edge(p.x, p.y).distance > 45);
+  // One brief leap at a time, only on visible reaches clear of bridge decks.
+  const fish = scene.add.graphics().setDepth(-5.8);
+  let nextLeap = 2200 + Math.random() * 4000;
+  let jump: { x: number; y: number; start: number; dir: number } | undefined;
   let last = -1;
   return (t: number) => {
+    if (t >= nextLeap) {
+      const view = scene.cameras.main.worldView;
+      const pools = visible.filter(
+        (p) => view.contains(p.x, p.y) && bridges.every((b) => Math.abs(b * unit - p.y) > 90),
+      );
+      if (pools.length) {
+        const p = pools[Math.floor(Math.random() * pools.length)];
+        jump = { x: river(p.y / unit) * unit, y: p.y, start: t, dir: Math.random() < 0.5 ? -1 : 1 };
+        nextLeap = t + 4300 + Math.random() * 6400;
+      } else nextLeap = t + 900;
+    }
+    if (jump) {
+      const { x, y, start, dir } = jump;
+      const progress = (t - start) / 620;
+      fish.clear();
+      if (progress < 1) {
+        const fx = x + dir * Math.round(16 * progress - 8) * 3,
+          fy = y - 3 * Math.round(14 * Math.sin(progress * Math.PI));
+        fish
+          .fillStyle(0x25526b)
+          .fillRect(fx - 9, fy - 5, 18, 10)
+          .fillRect(fx - 14 * dir - 3, fy - 5, 6, 10);
+        fish.fillStyle(0xffab49).fillRect(fx - 7, fy - 3, 14, 6);
+        fish.fillStyle(0xfff3ad).fillRect(fx - 5, fy + 1, 10, 3);
+        fish.fillStyle(0x272437).fillRect(fx + dir * 4, fy - 3, 3, 3);
+      } else if (progress < 1.42) {
+        const spread = Math.round((progress - 1) * 18) * 3;
+        for (const side of [-1, 1])
+          fish
+            .fillStyle(0xdafff9, 1 - (progress - 1) * 2.3)
+            .fillRect(x + dir * 24 + side * spread - 5, y, 10, 3)
+            .fillRect(x + dir * 24 + side * spread, y - 12 * Math.sin(spread / 7), 3, 3);
+      } else jump = undefined;
+    }
     const frame = Math.floor(t / 160);
     if (frame === last) return;
     last = frame;

@@ -22,14 +22,18 @@ import { getGameSocket } from '@/lib/socketBridge';
 import { audioManager } from '@/utils/audioManager';
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
-const assets = [...Object.keys(items), 'spring', 'glow', 'meteor', 'portal'];
+const assets = [...Object.keys(items), 'spring', 'glow', 'meteor', 'embers', 'magma'];
 const mudFrame = { frameWidth: 80, frameHeight: 48 };
 const instructions = {
-  'Meteor shower': 'Dodge red circles!',
+  'Meteor shower': 'Dodge strikes and hot lava!',
   'Pickup rush': 'Bonus item near centre!',
   'Power surge': 'Powers recharge 2× faster!',
 };
 export function preloadPlains(scene: Phaser.Scene) {
+  scene.load.spritesheet('plains-portal', `${import.meta.env.BASE_URL}assets/plains/portal.png`, {
+    frameWidth: 64,
+    frameHeight: 72,
+  });
   scene.load.spritesheet('plains-mud', `${import.meta.env.BASE_URL}assets/plains/mud.png`, mudFrame);
   for (const id of assets) scene.load.image(`plains-${id}`, `${import.meta.env.BASE_URL}assets/plains/${id}.png`);
 }
@@ -72,6 +76,7 @@ interface Options {
   jump: (player: Player, range: number) => void;
   transit: (player: Player, exit: Point) => void;
   impact: (player: Player, origin: Point) => void;
+  inClearing: (point: Point) => boolean;
   label: (player: Player, text: string, color: string) => void;
 }
 
@@ -101,9 +106,11 @@ export class SummerPlains {
   private water: ReturnType<typeof creek>;
   private inWater = false;
   private lastEvent?: string;
-  private danger: Phaser.GameObjects.Graphics;
-  private rocks: Phaser.GameObjects.Image[] = [];
-  private lastImpact = -1;
+  private hazards: { ground: Phaser.GameObjects.Image; rock: Phaser.GameObjects.Image }[] = [];
+  private hits = new Set<string>();
+  private waves: Point[][] = [];
+  private stuns = new Map<string, number>();
+  private prints = new Map<string, Point & { water: boolean; left: number; until: number }>();
   surge = false;
 
   constructor(
@@ -118,12 +125,9 @@ export class SummerPlains {
     this.points = plan.points;
     this.schedule = plan.schedule;
     this.portals = landmarks(w, h).portals;
+    for (const p of this.portals) scene.add.ellipse(p.x, p.y + 24, 105, 20, 0x291939, 0.42).setDepth(-4);
     this.gates = this.portals.map((p) => ({
-      sprite: scene.add
-        .image(p.x, p.y, 'plains-portal')
-        .setOrigin(0.5, 48 / 64)
-        .setScale(3)
-        .setDepth(-3),
+      sprite: scene.add.image(p.x, p.y, 'plains-portal').setOrigin(0.5, 0.92).setScale(3).setDepth(-3),
       glow: scene.add
         .image(p.x, p.y - 54, 'plains-glow')
         .setScale(3)
@@ -173,7 +177,6 @@ export class SummerPlains {
     this.radar = this.points.map((p) =>
       scene.add.image(p.x, p.y, 'plains-pepper').setScale(2).setDepth(9000).setVisible(false),
     );
-    this.danger = scene.add.graphics().setDepth(-2);
     this.preview = scene.add
       .text(0, 0, '', {
         fontFamily: 'VT323',
@@ -193,6 +196,7 @@ export class SummerPlains {
       this.state = msg.field;
       const trip = msg.transit;
       if (trip) {
+        this.riftBurst(trip.index);
         const p = this.controlled.find((q) => (q.id === 'player' ? opts.uid : q.userId) === trip.uid);
         if (p) this.travel(p, trip.index);
       }
@@ -229,7 +233,7 @@ export class SummerPlains {
 
   use = () => {
     const store = useGameStore.getState();
-    if (!this.me || store.paused || store.gamePhase !== 'playing') return;
+    if (!this.me || this.stunned(this.me) || store.paused || store.gamePhase !== 'playing') return;
     const { online, roomCode, seed, uid } = this.opts;
     const bag = this.state.bags[uid];
     if (!bag?.held || bag.until > this.elapsed) return;
@@ -249,24 +253,59 @@ export class SummerPlains {
   }
 
   private travel(p: Player, index: number) {
+    if (!this.opts.online) this.riftBurst(index);
     this.insideGate.add(p.id);
     this.opts.transit(p, this.portals[1 - index]);
+  }
+
+  private riftBurst(index: number) {
+    this.portals.forEach((p, i) => {
+      const entering = i === index;
+      const flare = this.scene.add
+        .image(p.x, p.y - 42, 'plains-glow')
+        .setDepth(7800)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setScale(entering ? 2 : 0.2, 2.7);
+      this.scene.tweens.add({
+        targets: flare,
+        scaleX: entering ? 0.1 : 3.5,
+        alpha: 0,
+        duration: 210,
+        onComplete: () => flare.destroy(),
+      });
+      for (let n = 0; n < 12; n++) {
+        const a = (n * Math.PI) / 6,
+          dx = 95 * Math.cos(a),
+          dy = 76 * Math.sin(a);
+        const mote = this.scene.add
+          .rectangle(p.x + (entering ? dx : 0), p.y - 32 + (entering ? dy : 0), 15, 4, n % 2 ? 0xadfaff : 0xe6abff)
+          .setRotation(a)
+          .setDepth(7801);
+        this.scene.tweens.add({
+          targets: mote,
+          x: p.x + (entering ? 0 : dx),
+          y: p.y - 32 + (entering ? 0 : dy),
+          alpha: 0,
+          duration: 230,
+          onComplete: () => mote.destroy(),
+        });
+      }
+    });
   }
 
   private updateGates(t: number) {
     const remaining = Math.max(0, Math.ceil((this.state.gateUntil - t) / 1000));
     this.gates.forEach(({ sprite, label, aura, glow }, i) => {
       sprite.setTint(remaining ? 0x716b80 : 0xffffff);
+      sprite
+        .setFrame(remaining ? 0 : Math.floor(t / 95) % 8)
+        .setY(this.portals[i].y + Math.round(6 * Math.sin(t / 410)));
       label.setText(remaining ? `${remaining}s` : i ? '← West gate' : 'East gate →');
       aura.clear();
       glow.setAlpha(remaining ? 0 : 0.67 + 0.22 * Math.sin(t / 490));
       if (remaining) return;
       const tick = Math.floor(t / 85);
-      // Light spills up from the threshold. Motes drift beyond the arch and fade.
-      for (let row = 0; row < 28; row++) {
-        aura.fillStyle(0xc985ff, (1 - row / 28) ** 2 * (0.65 + 0.22 * Math.sin(t / 490)));
-        aura.fillRect(-27, 9 - row * 3, 54, 3);
-      }
+      // Wisps drifting off the fracture.
       for (let n = 0; n < 30; n++) {
         const rise = (tick + 13 * n) % 59;
         const x = Math.round(Math.sin(n * 7.15) * (n % 2 ? 8 : 34) + 2 * Math.sin(n + tick / 8)) * 3;
@@ -277,6 +316,7 @@ export class SummerPlains {
       }
     });
     for (const p of this.controlled) {
+      if (this.stunned(p)) continue;
       const index = this.portals.findIndex((g) => distance(g, p) <= 42);
       if (index < 0) {
         this.insideGate.delete(p.id);
@@ -295,7 +335,7 @@ export class SummerPlains {
     }
   }
 
-  private onMud(p: Player) {
+  private onMud(p: Point) {
     const { frameWidth: w, frameHeight: h } = mudFrame;
     return this.ground.mud.some((m, i) => {
       const x = Math.floor((p.x - m.x) / 3 + w / 2),
@@ -309,6 +349,49 @@ export class SummerPlains {
 
   wading(x: number, y: number) {
     return this.water.wet(x, y + 22); // sprite's feet
+  }
+
+  private trail(p: Player, t: number) {
+    const water = this.wading(p.x, p.y);
+    if (water || this.onMud(p)) {
+      this.prints.set(p.id, { x: p.x, y: p.y, water, left: 3, until: t + 1600 });
+      return;
+    }
+    const mark = this.prints.get(p.id);
+    if (!mark) return;
+    const d = distance(mark, p);
+    if (t >= mark.until || d > 145) {
+      this.prints.delete(p.id);
+      return;
+    }
+    if (d < 36) return;
+    const angle = Math.atan2(p.y - mark.y, p.x - mark.x);
+    const side = mark.left % 2 ? 8 : -8;
+    const foot = this.scene.add
+      .graphics({ x: p.x - side * Math.sin(angle), y: p.y + 22 + side * Math.cos(angle) })
+      .setRotation(angle)
+      .setDepth(-3.8)
+      .setAlpha(0.28 * mark.left);
+    foot
+      .fillStyle(mark.water ? 0x4baeb9 : 0x704129)
+      .fillRect(-6, -4, 9, 9)
+      .fillRect(3, -2, 6, 4)
+      .fillRect(3, -7, 4, 4)
+      .fillRect(3, 4, 4, 4)
+      .fillRect(-11, 3, 3, 3);
+    foot.fillStyle(mark.water ? 0xc5f8fc : 0xc08546).fillRect(-4, -3, 5, 2);
+    this.scene.tweens.add({ targets: foot, alpha: 0, duration: 1050, onComplete: () => foot.destroy() });
+    mark.x = p.x;
+    mark.y = p.y;
+    if (!--mark.left) this.prints.delete(p.id);
+  }
+
+  stunRemaining(p: Player) {
+    return (this.stuns.get(p.id) ?? -Infinity) - this.elapsed;
+  }
+
+  stunned(p: Player) {
+    return this.stunRemaining(p) > 0;
   }
 
   speed(p: Player) {
@@ -340,8 +423,9 @@ export class SummerPlains {
     if (event && this.lastEvent !== event.name) audioManager.play('beep');
     this.lastEvent = event?.name;
     this.surge = event?.name === 'Power surge' && event.age >= 0;
-    const age = event?.name === 'Meteor shower' ? event.age : -1;
-    this.meteors(age, controlled);
+    const shower = this.schedule.find((e) => e.name === 'Meteor shower');
+    if (shower) this.meteors(t - shower.start, controlled);
+    for (const p of players) this.trail(p, t);
     const wet = !!me && this.wading(me.x, me.y);
     if (me && wet && !this.inWater) this.opts.label(me, 'WADING · SLOW', '#baf6ec');
     this.inWater = wet;
@@ -349,6 +433,7 @@ export class SummerPlains {
     if (me && muddy && !this.inMud) this.opts.label(me, 'MUD · SLOW', '#ffc93c');
     this.inMud = muddy;
     for (const p of controlled) {
+      if (this.stunned(p)) continue;
       if (t < (this.jumpReady.get(p.id) ?? 0)) continue;
       if (this.ground.springs.some((s) => distance(s, p) < 39)) {
         this.jumpReady.set(p.id, t + 1400);
@@ -394,7 +479,14 @@ export class SummerPlains {
         const y = Phaser.Math.Clamp(p.y, view.top + 90, view.bottom - 82);
         if (!view.contains(p.x, p.y)) radar.setTexture(`plains-${item}`).setPosition(x, y).setVisible(true);
       }
-      if (dist > 54 || this.state.bags[uid]?.held || this.active(me) || t - this.requestAt < 140) return;
+      if (
+        dist > 54 ||
+        this.stunned(me) ||
+        this.state.bags[uid]?.held ||
+        this.active(me) ||
+        t - this.requestAt < 140
+      )
+        return;
       this.requestAt = t;
       if (online) {
         const socket = getGameSocket();
@@ -404,6 +496,7 @@ export class SummerPlains {
     const bag = this.state.bags[uid];
     const active = me && this.active(me);
     const hud: PlainsHudState = {
+      meteorWarning: event?.name === 'Meteor shower' && event.age < 0,
       held: bag?.held,
       active,
       seconds: active ? Math.ceil((bag.until - t) / 1000) : undefined,
@@ -429,31 +522,41 @@ export class SummerPlains {
 
   // Three telegraphed waves. Sample a world-space lattice, not the camera or a
   // client's player positions: all peers must see the same impact locations.
-  private meteors(age: number, players: Player[]) {
-    if (age < 0 && !this.rocks.length) return;
-    this.danger.clear();
-    for (const rock of this.rocks) rock.setVisible(false);
-    if (age < 0) return;
-    const wave = Math.floor(age / 3000),
-      phase = age % 3000;
-    const strike = 2000;
-    if (phase > strike + 400) return;
+  private planWave(wave: number) {
     const { w, h, seed } = this.opts;
-    const impact = this.elapsed - phase;
-    let n = 0;
-    for (let x = (w / 2) % 450; x < w; x += 450) {
-      for (let y = (h / 2) % 400; y < h; y += 400) {
+    const points: Point[] = [];
+    for (let x = (w / 2) % 560; x < w; x += 560) {
+      for (let y = (h / 2) % 520; y < h; y += 520) {
         const a = (seed % 631) + x * 7 + y * 13 + wave * 41;
         const point = { x: x + Math.round(130 * Math.cos(a)), y: y + Math.round(110 * Math.sin(a)) };
-        if (phase >= strike && this.lastImpact !== impact) {
+        if (this.opts.inClearing(point)) points.push(point);
+      }
+    }
+    return points;
+  }
+
+  private meteors(age: number, players: Player[]) {
+    if (age < 0) return;
+    const view = this.scene.cameras.main.worldView;
+    let n = 0;
+    // The previous wave can still burn while the next one is falling.
+    for (let wave = 0; wave < 3; wave++) {
+      const sinceHit = age - wave * 3000 - 2000;
+      if (sinceHit < -2000 || sinceHit >= 2600) continue;
+      const points = (this.waves[wave] ??= this.planWave(wave));
+      for (const point of points) {
+        if (sinceHit >= 0) {
           for (const p of players) {
-            if (distance(point, p) > 112 || p.isInvincible || this.active(p) === 'shell') continue;
-            p.slowedUntil = Date.now() + 850;
+            if (distance(point, p) > 112 || p.isInvincible || this.active(p) === 'shell' || this.stunned(p))
+              continue;
+            const key = `${wave}:${point.x}:${point.y}:${p.id}`;
+            if (this.hits.has(key)) continue;
+            this.hits.add(key);
+            this.stuns.set(p.id, this.elapsed + 1000);
             this.opts.impact(p, point);
-            this.opts.label(p, 'SCORCHED!', '#ffc93c');
+            this.opts.label(p, 'STUNNED!', '#ffc93c');
           }
         }
-        const view = this.scene.cameras.main.worldView;
         if (
           point.x < view.left - 120 ||
           point.x > view.right + 120 ||
@@ -462,15 +565,31 @@ export class SummerPlains {
         )
           continue;
         const { x: cx, y: cy } = point;
-        this.danger.fillStyle(0xe8503a, phase < strike ? 0.25 : 0.5).fillCircle(cx, cy, 112);
-        this.danger.lineStyle(5, 0x982938).strokeCircle(cx, cy, 112);
-        this.danger.lineStyle(4, 0xffc93c).strokeCircle(cx, cy, 112 * Math.min(1, phase / strike));
-        const rock = this.rocks[n++] ?? this.scene.add.image(0, 0, 'plains-meteor').setScale(3).setDepth(8000);
-        if (n > this.rocks.length) this.rocks.push(rock);
-        const fall = Math.max(0, strike - phase) * 0.27;
-        rock.setPosition(cx + fall * 0.5, cy - fall).setVisible(true);
+        const { ground, rock } = this.hazards[n++] ?? this.addHazard();
+        const hot = sinceHit >= 0;
+        const pulse = 0.88 + 0.12 * Math.cos(sinceHit / 83);
+        ground
+          .setTexture(hot ? 'plains-magma' : 'plains-embers')
+          .setPosition(cx, cy)
+          .setVisible(true)
+          .setAlpha(hot ? pulse * Math.min(1, (2600 - sinceHit) / 350) : pulse)
+          .setTint(hot && sinceHit < 130 ? 0xfffda0 : 0xffffff);
+        const fall = Math.max(0, -sinceHit) * 0.27;
+        rock.setPosition(cx + fall * 0.5, cy - fall).setVisible(!hot);
       }
     }
-    if (phase >= strike) this.lastImpact = impact;
+    for (; n < this.hazards.length; n++) {
+      this.hazards[n].ground.setVisible(false);
+      this.hazards[n].rock.setVisible(false);
+    }
+  }
+
+  private addHazard() {
+    const hazard = {
+      ground: this.scene.add.image(0, 0, 'plains-embers').setScale(4).setDepth(-2),
+      rock: this.scene.add.image(0, 0, 'plains-meteor').setScale(3).setDepth(8000),
+    };
+    this.hazards.push(hazard);
+    return hazard;
   }
 }

@@ -11,12 +11,13 @@ export interface PlainsHudState {
   banner?: string;
   instruction?: string;
   showIntro?: boolean;
+  meteorWarning?: boolean;
 }
 export const usePlainsHud = create<PlainsHudState>(() => ({}));
 const activateItem = () => window.dispatchEvent(new Event('plains-use'));
 
 export function PlainsHud() {
-  const { held, active, seconds, banner, instruction, showIntro } = usePlainsHud();
+  const { held, active, seconds, banner, instruction, showIntro, meteorWarning } = usePlainsHud();
   const touch = useIsTouchDevice();
   const pad = useGamepadConnected();
   const side = useGameStore((s) => (s.stickSide === 'left' ? 'right' : 'left'));
@@ -26,6 +27,13 @@ export function PlainsHud() {
   const icon = active ?? held;
   return (
     <>
+      {meteorWarning && (
+        <div
+          aria-hidden
+          className="fixed inset-0 pointer-events-none z-50 animate-pulse"
+          style={{ boxShadow: 'inset 0 0 9vmin 1vmin #f52b16ce, inset 0 0 2vmin #ff584a' }}
+        />
+      )}
       {(banner || showIntro) && (
         <div
           role="status"
