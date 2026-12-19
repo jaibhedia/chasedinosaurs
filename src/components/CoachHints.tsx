@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useGameStore } from '@/store/gameStore';
 import { useIsTouchDevice } from '@/hooks/useIsTouchDevice';
+import { usePlainsHud } from './PlainsHud';
 
 const KEY = 'chase-coach-matches';
 /** How many solo matches get hints before we trust the player to know the rules. */
@@ -23,6 +24,7 @@ export function CoachHints() {
   const players = useGameStore((s) => s.players);
   const timeRemaining = useGameStore((s) => s.timeRemaining);
   const touch = useIsTouchDevice();
+  const event = usePlainsHud(s => !!s.banner || s.showIntro);
   const [enabled] = useState(() => gameMode === 'single-player' && coachedSoFar() < COACHED_MATCHES);
   const shown = useRef(new Set<string>());
   const [hint, setHint] = useState<{ key: string; text: string } | null>(null);
@@ -43,7 +45,7 @@ export function CoachHints() {
   }, [hint]);
 
   useEffect(() => {
-    if (!enabled || gamePhase !== 'playing' || hint) return;
+    if (!enabled || gamePhase !== 'playing' || hint || event) return;
     const me = players.find((p) => p.id === 'player');
     if (!me) return;
     const holder = players.find((p) => p.hasEgg);
@@ -63,7 +65,9 @@ export function CoachHints() {
         break;
       }
     }
-  }, [enabled, gamePhase, players, timeRemaining, hint, touch]);
+  }, [enabled, gamePhase, players, timeRemaining, hint, touch, event]);
+
+  if (event) return null;
 
   // Centred by a full-width flex row, not left-1/2 + -translate-x-1/2: framer-motion
   // writes its own `transform` for the slide-in, which wiped out the translate and

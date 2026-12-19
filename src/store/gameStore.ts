@@ -27,6 +27,7 @@ export interface Character {
   image?: string;
   spriteId: CharacterSpriteId;
   powerUp: PowerUp;
+  passive: string;
 }
 
 export interface GameMap {
@@ -53,7 +54,7 @@ export interface MinimapDot {
   x: number;
   y: number;
   color: string;
-  kind: 'self' | 'agent' | 'human' | 'egg';
+  kind: 'self' | 'agent' | 'human' | 'egg' | 'pickup' | 'portal';
 }
 
 export interface Player {

@@ -106,8 +106,13 @@ export default function GameHUD() {
 
             {/* Controls hint (desktop) — left header. */}
             {!isMobile && !spectating && (
-              <div className="pointer-events-none flex items-center gap-3 px-chip hud-lite px-3 py-2">
-                <p className="px-heading text-[9px] tracking-wider text-[#f4e7c3]">{padConnected ? 'CONTROLLER · A = POWER' : 'WASD/ARROWS'}</p>
+              <div className="pointer-events-none flex flex-col px-chip hud-lite px-3 py-1">
+                <p className="px-heading text-[8px] tracking-wider text-[#f4e7c3]">{padConnected ? 'A POWER · X ITEM' : 'WASD · SPACE · E'}</p>
+                <span className="text-[#ffc93c] leading-none">
+                  {currentPlayer?.character.powerUp.name} · {currentPlayer?.powerUpActive ? 'Active'
+                    : currentPlayer?.powerUpReady ? 'Ready'
+                    : currentPlayer?.powerUpCooldown ? `${Math.ceil(currentPlayer.powerUpCooldown / 1000)}s` : 'Charging'}
+                </span>
               </div>
             )}
 

@@ -21,11 +21,12 @@ export interface PadState {
   x: number;
   y: number;
   power: boolean;
+  item: boolean;
   menu: boolean;
   back: boolean;
 }
 
-const IDLE: PadState = { x: 0, y: 0, power: false, menu: false, back: false };
+const IDLE: PadState = { x: 0, y: 0, power: false, item: false, menu: false, back: false };
 
 function isDown(pad: Gamepad, i: number): boolean {
   const b = pad.buttons[i];
@@ -65,6 +66,7 @@ export function readPad(pad: Gamepad): PadState {
     x,
     y,
     power: isDown(pad, A) || isDown(pad, RB) || isDown(pad, RT),
+    item: isDown(pad, 2), // X
     menu: isDown(pad, START),
     back: isDown(pad, B),
   };
@@ -125,6 +127,7 @@ export function startGamepad(): () => void {
       releasePower();
       firing = false;
     }
+    if (now.item && !prev.item && !store.paused && !wasPaused) window.dispatchEvent(new Event('plains-use'));
     if (now.menu && !prev.menu) store.setPaused(!store.paused);
     if (now.back && !prev.back && store.paused) store.setPaused(false);
     wasPaused = store.paused;

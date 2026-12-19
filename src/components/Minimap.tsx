@@ -15,10 +15,10 @@ function bakeObstacles(objects: GameObject[], mapW: number, mapH: number, W: num
   if (!ctx) return '';
   ctx.fillStyle = '#1d3322';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = 'rgba(22,41,26,0.9)';
   const sx = (W * scale) / mapW;
   const sy = (H * scale) / mapH;
   for (const o of objects) {
+    ctx.fillStyle = o.id.startsWith('cliff-') ? '#ce8749' : 'rgba(22,41,26,0.9)';
     ctx.fillRect(o.x * sx, o.y * sy, Math.max(3, o.width * sx), Math.max(3, o.height * sy));
   }
   return canvas.toDataURL('image/png');
@@ -83,6 +83,12 @@ export function Minimap({ isMobile = false }: { isMobile?: boolean }) {
         {minimap.dots.map((d, i) => {
           const cx = Math.max(4, Math.min(W - 4, d.x * sx));
           const cy = Math.max(4, Math.min(H - 4, d.y * sy));
+          if (d.kind === 'portal') {
+            return <circle key={i} cx={cx} cy={cy} r={3.5} stroke={d.color} fill="none" strokeWidth={2} />;
+          }
+          if (d.kind === 'pickup') {
+            return <path key={i} d={`M${cx-3} ${cy}h6m-3 -3v6`} stroke={d.color} strokeWidth={2} />;
+          }
           if (d.kind === 'egg') {
             // Egg = gold diamond so it stands out from the round player blips.
             const r = 4.5;

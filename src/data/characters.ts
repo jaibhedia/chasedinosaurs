@@ -4,56 +4,60 @@ export const characters: Character[] = [
   {
     id: 'char-1',
     name: 'Doux',
-    speed: 4.6,
+    speed: 4.2,
+    passive: 'Quick turns',
     color: '#FFB36B',
     spriteId: 'doux',
     powerUp: {
       name: 'Super Speed',
-      description: 'Leave a blazing trail with super speed',
-      duration: 3000,
-      cooldown: 5000,
+      description: 'Sprint at 1.6× speed for 1.5s.',
+      duration: 1500,
+      cooldown: 9000,
       type: 'speed-boost'
     }
   },
   {
     id: 'char-2',
     name: 'Mort',
-    speed: 4.1,
+    speed: 4,
+    passive: 'Half knockback',
     color: '#8AA8FF',
     spriteId: 'mort',
     powerUp: {
       name: 'Quick Blast',
-      description: 'A shockwave that knocks nearby dinos back and stuns them for a moment',
+      description: 'Blast a cone ahead to push and slow rivals.',
       duration: 500, // the blast itself; the knockback and stun are set in gameScene (BLAST_*)
-      cooldown: 5000,
+      cooldown: 7500,
       type: 'earthquake'
     }
   },
   {
     id: 'char-3',
     name: 'Tard',
-    speed: 3.8,
+    speed: 3.9,
+    passive: 'Mud resistance',
     color: '#95D66E',
     spriteId: 'tard',
     powerUp: {
       name: 'Invincibility Shield',
-      description: 'Creates a glowing shield that grants invincibility',
-      duration: 3000,
-      cooldown: 5000,
+      description: 'Block steals for 2s. Grabbing the egg pops it.',
+      duration: 2000,
+      cooldown: 10500,
       type: 'shield'
     }
   },
   {
     id: 'char-4',
     name: 'Vita',
-    speed: 3.3,
+    speed: 4.1,
+    passive: 'Pickup radar',
     color: '#64C6A8',
     spriteId: 'vita',
     powerUp: {
-      name: 'Teleport',
-      description: 'Teleport instantly through a portal',
-      duration: 1000,
-      cooldown: 5000,
+      name: 'Blink',
+      description: 'Blink through obstacles in your run direction.',
+      duration: 350,
+      cooldown: 8000,
       type: 'teleport'
     }
   },

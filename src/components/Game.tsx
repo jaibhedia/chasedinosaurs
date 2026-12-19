@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useGameStore } from '@/store/gameStore';
 import GameCanvas from '@/components/GameCanvas';
 import GameHUD from '@/components/GameHUD';
+import { PlainsHud } from './PlainsHud';
 import MobileControls from '@/components/MobileControls';
 import ConnectionStatus from '@/components/ConnectionStatus';
 import VoiceChat from '@/components/VoiceChat';
@@ -62,6 +63,7 @@ export function Game({ onGameEnd }: GameProps) {
     >
       <NetStats />
       <GameHUD />
+      <PlainsHud />
       {/* A spectator gets no coaching, no controls, and never joins voice: its mic must not
           open into a room it isn't playing in. */}
       {!spectating && <CoachHints />}

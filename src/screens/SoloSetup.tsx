@@ -108,6 +108,7 @@ export default function SoloSetup() {
                 <p className="pixel-font text-[#ffc93c] text-[7px] md:text-[10px] uppercase flex items-center justify-center gap-1">
                   <Zap className="w-2.5 h-2.5 md:w-3 md:h-3" /> {c.powerUp.name}
                 </p>
+                <p className="text-xs md:text-sm text-[#ffc93c]">{c.passive}</p>
                 <p className="hidden md:block short:hidden text-[#f4e7c3]/80 text-sm mt-1 leading-tight">{c.powerUp.description}</p>
               </div>
               <div className="mt-1.5 md:mt-3 short:mt-1 w-full">

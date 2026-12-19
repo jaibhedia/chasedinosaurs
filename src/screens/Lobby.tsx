@@ -538,6 +538,7 @@ export default function Lobby({ quick = false }: { quick?: boolean }) {
                     <DinoSprite spriteId={c.spriteId} className={`w-10 h-10 md:w-14 md:h-14 ${taken ? 'opacity-30' : ''}`} scale={1.8} />
                     <span className="font-bold text-xs md:text-sm uppercase">{c.name}</span>
                     <span className="text-[10px] md:text-xs leading-tight opacity-80">{taken && !mine ? 'Taken' : c.powerUp.name}</span>
+                    {mine && <span className="text-xs leading-tight">{c.passive}</span>}
                   </button>
                 );
               })}
