@@ -1,0 +1,399 @@
+import * as Phaser from 'phaser';
+import {
+  collect,
+  consume,
+  drop,
+  emptyField,
+  enterGate,
+  eventAt,
+  items,
+  MAGNET_REACH,
+  landmarks,
+  planPlains,
+  type Site,
+  type FieldState,
+  type Item,
+  type Point,
+} from '../../server/src/plains';
+import { usePlainsHud, type PlainsHudState } from '@/components/PlainsHud';
+import { useGameStore, type Player, type MinimapDot } from '@/store/gameStore';
+import { getGameSocket } from '@/lib/socketBridge';
+import { audioManager } from '@/utils/audioManager';
+
+const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+const assets = [...Object.keys(items), 'spring', 'mud', 'meteor', 'portal', 'cliff'];
+const instructions = {
+  'Meteor shower': 'Dodge red circles!',
+  'Pickup rush': 'Bonus item near centre!',
+  'Power surge': 'Powers recharge 2× faster!',
+};
+export function preloadPlains(scene: Phaser.Scene) {
+  for (const id of assets) scene.load.image(`plains-${id}`, `${import.meta.env.BASE_URL}assets/plains/${id}.png`);
+}
+
+export function terrain(w: number, h: number) {
+  const centre = { x: w / 2, y: h / 2 };
+  const mud: Point[] = [],
+    springs: Point[] = [];
+  for (const dx of [-1, 1])
+    for (const dy of [-1, 1]) {
+      for (const [x, y] of [
+        [340, 215],
+        [1040, 275],
+        [650, 720],
+        [1540, 510],
+      ]) {
+        if (dx === 1 && dy === -1 && x === 650) continue; // north cliff
+        mud.push({ x: centre.x + dx * x, y: centre.y + dy * y });
+      }
+      for (const [x, y] of [
+        [230, 570],
+        [1250, 450],
+      ]) {
+        springs.push({ x: centre.x + dx * x, y: centre.y + dy * y });
+      }
+    }
+  return { mud, springs };
+}
+
+interface Options {
+  w: number;
+  h: number;
+  seed: number;
+  online: boolean;
+  roomCode: string | null;
+  uid: string;
+  restored?: FieldState;
+  jump: (player: Player, range: number) => void;
+  transit: (player: Player, exit: Point) => void;
+  impact: (player: Player, origin: Point) => void;
+  label: (player: Player, text: string, color: string) => void;
+}
+
+export class SummerPlains {
+  private state: FieldState;
+  private elapsed = 0;
+  private me?: Player;
+  private requestAt = -Infinity;
+  private jumpReady = new Map<string, number>();
+  private points: Site[];
+  private schedule: ReturnType<typeof planPlains>['schedule'];
+  private portals: Point[];
+  private gates: { sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text }[];
+  private insideGate = new Set<string>();
+  private controlled: Player[] = [];
+  private ground: ReturnType<typeof terrain>;
+  private drops: Phaser.GameObjects.Image[];
+  private radar: Phaser.GameObjects.Image[];
+  private preview: Phaser.GameObjects.Text;
+  private inMud = false;
+  private lastEvent?: string;
+  private danger: Phaser.GameObjects.Graphics;
+  private rocks: Phaser.GameObjects.Image[] = [];
+  private lastImpact = -1;
+  surge = false;
+
+  constructor(
+    private scene: Phaser.Scene,
+    private opts: Options,
+  ) {
+    const { w, h, online, seed } = opts;
+    this.state = { ...emptyField(), ...opts.restored };
+    this.ground = terrain(w, h);
+    const plan = planPlains(seed, online, w, h);
+    this.points = plan.points;
+    this.schedule = plan.schedule;
+    this.portals = landmarks(w, h).portals;
+    this.gates = this.portals.map((p) => ({
+      sprite: scene.add.image(p.x, p.y, 'plains-portal').setScale(3).setDepth(-3),
+      label: scene.add
+        .text(p.x, p.y + 54, '', {
+          fontFamily: 'VT323',
+          fontSize: '21px',
+          color: '#9deaff',
+          stroke: '#211829',
+          strokeThickness: 5,
+        })
+        .setOrigin(0.5, 0)
+        .setDepth(-2),
+    }));
+    for (const p of this.ground.mud) scene.add.image(p.x, p.y, 'plains-mud').setScale(5).setDepth(-5);
+    for (const p of this.ground.springs) scene.add.image(p.x, p.y, 'plains-spring').setScale(4).setDepth(-4);
+    this.drops = this.points.map((p) =>
+      scene.add
+        .image(p.x, p.y, 'plains-pepper')
+        .setScale(3)
+        .setVisible(false)
+        .setDepth(p.y + 10),
+    );
+    this.radar = this.points.map((p) =>
+      scene.add.image(p.x, p.y, 'plains-pepper').setScale(2).setDepth(9000).setVisible(false),
+    );
+    this.danger = scene.add.graphics().setDepth(-2);
+    this.preview = scene.add
+      .text(0, 0, '', {
+        fontFamily: 'VT323',
+        fontSize: '20px',
+        color: '#fff5ce',
+        stroke: '#211829',
+        strokeThickness: 5,
+      })
+      .setOrigin(0.5, 0)
+      .setDepth(7900)
+      .setVisible(false);
+    const socket = online ? getGameSocket() : null;
+    const sync = () => socket?.emit('plains', { seed, roomCode: opts.roomCode, action: 'sync' });
+    const receive = (msg: { seed: number; field: FieldState; transit?: { uid: string; index: number } }) => {
+      if (msg.seed !== seed) return;
+      const old = this.state.bags[opts.uid];
+      this.state = msg.field;
+      const trip = msg.transit;
+      if (trip) {
+        const p = this.controlled.find((q) => (q.id === 'player' ? opts.uid : q.userId) === trip.uid);
+        if (p) this.travel(p, trip.index);
+      }
+      const next = this.state.bags[opts.uid];
+      if (next?.held && !old?.held) this.acquired(next.held);
+      if (old?.held && next?.active && !next.held && next.until > this.elapsed) this.apply(next.active);
+    };
+    socket?.on('plains', receive);
+    socket?.on('connect', sync);
+    sync();
+    window.addEventListener('plains-use', this.use);
+    scene.events.once('shutdown', () => {
+      socket?.off('plains', receive);
+      socket?.off('connect', sync);
+      window.removeEventListener('plains-use', this.use);
+      usePlainsHud.setState({}, true);
+    });
+  }
+
+  snapshot() {
+    return { seed: this.opts.seed, field: this.state };
+  }
+
+  private acquired(item: Item) {
+    if (this.me) this.opts.label(this.me, items[item].name.toUpperCase(), '#ffc93c');
+    audioManager.play('beep');
+  }
+
+  private apply(item: Item) {
+    if (!this.me) return;
+    if (item === 'mushroom') this.opts.jump(this.me, 300);
+    audioManager.play('power-use');
+  }
+
+  use = () => {
+    const store = useGameStore.getState();
+    if (!this.me || store.paused || store.gamePhase !== 'playing') return;
+    const { online, roomCode, seed, uid } = this.opts;
+    const bag = this.state.bags[uid];
+    if (!bag?.held || bag.until > this.elapsed) return;
+    if (online) {
+      const socket = getGameSocket();
+      if (socket?.connected) socket.emit('plains', { roomCode, seed, action: 'use' });
+    } else if (consume(this.state, uid, this.elapsed)) this.apply(bag.held);
+  };
+
+  active(p: Player) {
+    const bag = this.state.bags[p.id === 'player' ? this.opts.uid : (p.userId ?? '')];
+    return bag?.until > this.elapsed ? bag.active : undefined;
+  }
+
+  reach(p: Player) {
+    return this.active(p) === 'magnet' ? MAGNET_REACH : 0;
+  }
+
+  private travel(p: Player, index: number) {
+    this.insideGate.add(p.id);
+    this.opts.transit(p, this.portals[1 - index]);
+  }
+
+  private updateGates(t: number) {
+    const remaining = Math.max(0, Math.ceil((this.state.gateUntil - t) / 1000));
+    this.gates.forEach(({ sprite, label }, i) => {
+      sprite.setTint(remaining ? 0x716b80 : 0xffffff);
+      label.setText(remaining ? `${remaining}s` : i ? '← West gate' : 'East gate →');
+    });
+    for (const p of this.controlled) {
+      const index = this.portals.findIndex((g) => distance(g, p) <= 42);
+      if (index < 0) {
+        this.insideGate.delete(p.id);
+        continue;
+      }
+      // Trigger on entry only. A dino waiting on the exit never bounces back.
+      if (this.insideGate.has(p.id)) continue;
+      this.insideGate.add(p.id);
+      if (remaining) continue;
+      const { online, seed, roomCode } = this.opts;
+      if (online) {
+        const socket = getGameSocket();
+        if (socket?.connected)
+          socket.emit('plains', { seed, roomCode, action: 'gate', index, bot: p.isBot ? p.userId : undefined });
+      } else if (enterGate(this.state, this.portals, index, p, t)) this.travel(p, index);
+    }
+  }
+
+  private onMud(p: Player) {
+    return this.ground.mud.some((m) => ((p.x - m.x) / 110) ** 2 + ((p.y - m.y) / 63) ** 2 < 1);
+  }
+
+  speed(p: Player) {
+    const item = this.active(p);
+    const boost = item === 'pepper' && !p.speedBoostActive ? 1.35 : 1;
+    if (item === 'feather') return boost;
+    const muddy = this.onMud(p);
+    return boost * (muddy ? (p.character.spriteId === 'tard' ? 0.9 : 0.65) : 1);
+  }
+
+  markers(): MinimapDot[] {
+    const dots: MinimapDot[] = this.portals.map((p) => ({
+      ...p,
+      color: this.elapsed < this.state.gateUntil ? '#726479' : '#da98ff',
+      kind: 'portal',
+    }));
+    for (const d of this.drops) if (d.visible) dots.push({ x: d.x, y: d.y, color: '#5fcde4', kind: 'pickup' });
+    return dots;
+  }
+
+  update(t: number, me: Player | undefined, controlled: Player[], players: Player[]) {
+    this.elapsed = t;
+    this.me = me;
+    const { uid, seed, online, roomCode } = this.opts;
+    this.controlled = controlled;
+    this.updateGates(t);
+    const event = eventAt(this.schedule, t);
+    if (event && this.lastEvent !== event.name) audioManager.play('beep');
+    this.lastEvent = event?.name;
+    this.surge = event?.name === 'Power surge' && event.age >= 0;
+    const age = event?.name === 'Meteor shower' ? event.age : -1;
+    this.meteors(age, controlled);
+    const muddy = !!me && this.active(me) !== 'feather' && this.onMud(me);
+    if (me && muddy && !this.inMud) this.opts.label(me, 'MUD · SLOW', '#ffc93c');
+    this.inMud = muddy;
+    for (const p of controlled) {
+      if (t < (this.jumpReady.get(p.id) ?? 0)) continue;
+      if (this.ground.springs.some((s) => distance(s, p) < 39)) {
+        this.jumpReady.set(p.id, t + 1400);
+        this.opts.jump(p, 255);
+        if (p === me) this.opts.label(p, 'SPRING!', '#c4f149');
+      }
+    }
+    let nearest = 365;
+    this.preview.setVisible(false);
+    this.points.forEach((p, i) => {
+      const item = drop(p, i, t, this.state)?.item;
+      const sprite = this.drops[i].setVisible(!!item);
+      const radar = this.radar[i].setVisible(false);
+      if (!item) return;
+      if (sprite.texture.key !== `plains-${item}`) sprite.setTexture(`plains-${item}`);
+      sprite.setY(p.y + Math.round(4 * Math.sin(t / 220 + i)));
+      if (!me) return;
+      const dist = distance(p, me);
+      if (
+        !this.state.bags[uid]?.held &&
+        !this.active(me) &&
+        dist > 54 &&
+        dist < nearest &&
+        this.scene.cameras.main.worldView.contains(p.x, p.y)
+      ) {
+        // Never cover a chasing dino or its overhead egg marker with a hint.
+        const view = this.scene.cameras.main.worldView;
+        const y = [p.y + 24, p.y - 52].find(
+          (top) =>
+            top > view.top + 55 &&
+            top < view.bottom - 30 &&
+            !players.some((q) => Math.abs(p.x - q.x) < 100 && top < q.y + 52 && top > q.y - 124),
+        );
+        if (y !== undefined) {
+          nearest = dist;
+          this.preview.setText(items[item].hint).setPosition(p.x, y).setVisible(true);
+        }
+      }
+      // Vita sees the actual item beyond the camera, not just a minimap cross.
+      if (me.character.spriteId === 'vita' && dist < 850) {
+        const view = this.scene.cameras.main.worldView;
+        const x = Phaser.Math.Clamp(p.x, view.left + 46, view.right - 46);
+        const y = Phaser.Math.Clamp(p.y, view.top + 90, view.bottom - 82);
+        if (!view.contains(p.x, p.y)) radar.setTexture(`plains-${item}`).setPosition(x, y).setVisible(true);
+      }
+      if (dist > 54 || this.state.bags[uid]?.held || this.active(me) || t - this.requestAt < 140) return;
+      this.requestAt = t;
+      if (online) {
+        const socket = getGameSocket();
+        if (socket?.connected) socket.emit('plains', { seed, roomCode, action: 'collect', index: i });
+      } else if (collect(this.state, uid, i, t, me, this.points)) this.acquired(item);
+    });
+    const bag = this.state.bags[uid];
+    const active = me && this.active(me);
+    const hud: PlainsHudState = {
+      held: bag?.held,
+      active,
+      seconds: active ? Math.ceil((bag.until - t) / 1000) : undefined,
+      banner: event
+        ? `${event.name} ${
+            event.age < 0 ? `in ${Math.ceil(-event.age / 1000)}…` : `· ${Math.ceil((9000 - event.age) / 1000)}s`
+          }`
+        : undefined,
+      instruction: event ? instructions[event.name] : undefined,
+      showIntro: !!me && t >= 2500 && t < 7800 && !bag?.held && !active,
+    };
+    const prev = usePlainsHud.getState();
+    if (
+      prev.banner !== hud.banner ||
+      prev.showIntro !== hud.showIntro ||
+      prev.active !== active ||
+      prev.held !== hud.held ||
+      prev.seconds !== hud.seconds
+    ) {
+      usePlainsHud.setState(hud);
+    }
+  }
+
+  // Three telegraphed waves. Sample a world-space lattice, not the camera or a
+  // client's player positions: all peers must see the same impact locations.
+  private meteors(age: number, players: Player[]) {
+    if (age < 0 && !this.rocks.length) return;
+    this.danger.clear();
+    for (const rock of this.rocks) rock.setVisible(false);
+    if (age < 0) return;
+    const wave = Math.floor(age / 3000),
+      phase = age % 3000;
+    const strike = 2000;
+    if (phase > strike + 400) return;
+    const { w, h, seed } = this.opts;
+    const impact = this.elapsed - phase;
+    let n = 0;
+    for (let x = (w / 2) % 450; x < w; x += 450) {
+      for (let y = (h / 2) % 400; y < h; y += 400) {
+        const a = (seed % 631) + x * 7 + y * 13 + wave * 41;
+        const point = { x: x + Math.round(130 * Math.cos(a)), y: y + Math.round(110 * Math.sin(a)) };
+        if (phase >= strike && this.lastImpact !== impact) {
+          for (const p of players) {
+            if (distance(point, p) > 112 || p.isInvincible || this.active(p) === 'shell') continue;
+            p.slowedUntil = Date.now() + 850;
+            this.opts.impact(p, point);
+            this.opts.label(p, 'SCORCHED!', '#ffc93c');
+          }
+        }
+        const view = this.scene.cameras.main.worldView;
+        if (
+          point.x < view.left - 120 ||
+          point.x > view.right + 120 ||
+          point.y < view.top - 120 ||
+          point.y > view.bottom + 120
+        )
+          continue;
+        const { x: cx, y: cy } = point;
+        this.danger.fillStyle(0xe8503a, phase < strike ? 0.25 : 0.5).fillCircle(cx, cy, 112);
+        this.danger.lineStyle(5, 0x982938).strokeCircle(cx, cy, 112);
+        this.danger.lineStyle(4, 0xffc93c).strokeCircle(cx, cy, 112 * Math.min(1, phase / strike));
+        const rock = this.rocks[n++] ?? this.scene.add.image(0, 0, 'plains-meteor').setScale(3).setDepth(8000);
+        if (n > this.rocks.length) this.rocks.push(rock);
+        const fall = Math.max(0, strike - phase) * 0.27;
+        rock.setPosition(cx + fall * 0.5, cy - fall).setVisible(true);
+      }
+    }
+    if (phase >= strike) this.lastImpact = impact;
+  }
+}
