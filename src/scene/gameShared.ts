@@ -49,7 +49,7 @@ interface SharedState {
 /**
  * Spatial hash over the arena's colliders.
  *
- * The grassland has ~4,400 colliders, most of them the hedge ring. Collision checks used
+ * The grassland has props and strips covering the forest exterior. Collision checks used
  * to scan all of them, and the bots make dozens of checks each per frame (steering probes,
  * sub-stepped moves, corner escapes), which was the main CPU cost on a phone. Bucketing
  * by cell makes a check look at the handful of colliders near the point instead.

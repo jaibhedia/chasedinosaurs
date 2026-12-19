@@ -10,7 +10,8 @@ everyone else hunts them. Whoever is holding it when the timer hits zero wins.
   Super Speed, directional Quick Blast, Invincibility Shield or Blink.
 - Run over a pickup (cyan cross on the map). Use the item with E, controller X or its
   touch button. Space, controller A or the bolt triggers your dino's own power.
-- Summer Plains: purple rings link the east and west gates. Both close for two seconds
+- Summer Plains follows a wooded valley. Cross the shallow western stream anywhere
+  or take one of its two bridges. Purple rings link the east and west gates. Both close for two seconds
   after a crossing. Use the narrow northern canyon to cut through or circle the cliffs.
 - One event per solo round, one or two online. Dodge meteor circles, race for the bonus
   item near centre during Pickup Rush, or enjoy double recharge during Power Surge.

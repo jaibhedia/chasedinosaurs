@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useGameStore, type GameObject } from '@/store/gameStore';
+import { creekX, outline } from '@/scene/clearing';
 
 /**
  * The obstacle layer, drawn once to an image. It used to be ~4,400 SVG rects re-rendered
@@ -13,11 +14,29 @@ function bakeObstacles(objects: GameObject[], mapW: number, mapH: number, W: num
   canvas.height = H * scale;
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
-  ctx.fillStyle = '#1d3322';
+  ctx.fillStyle = '#13291e';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   const sx = (W * scale) / mapW;
   const sy = (H * scale) / mapH;
+  ctx.beginPath();
+  outline(mapW,mapH).forEach(({x,y},i) => {
+    if (i===0) ctx.moveTo(x*sx,y*sy);
+    else ctx.lineTo(x*sx,y*sy);
+  });
+  ctx.closePath();
+  ctx.fillStyle = '#416637';
+  ctx.fill();
+  ctx.strokeStyle = '#81a452';
+  ctx.lineWidth = scale;
+  ctx.stroke();
+  ctx.clip();
+  ctx.beginPath();
+  for(let y=0;y<=mapH;y+=16) ctx.lineTo(creekX(mapW,mapH,y)*sx,y*sy);
+  ctx.strokeStyle='#51afbf';
+  ctx.lineWidth = Math.max(2,110*sx);
+  ctx.stroke();
   for (const o of objects) {
+    if (o.id.startsWith('forest-')) continue;
     ctx.fillStyle = o.id.startsWith('cliff-') ? '#ce8749' : 'rgba(22,41,26,0.9)';
     ctx.fillRect(o.x * sx, o.y * sy, Math.max(3, o.width * sx), Math.max(3, o.height * sy));
   }
@@ -77,8 +96,6 @@ export function Minimap({ isMobile = false }: { isMobile?: boolean }) {
       >
         {/* arena floor + obstacles, pre-rendered */}
         {backdrop && <image href={backdrop} x={0} y={0} width={W} height={H} preserveAspectRatio="none" />}
-
-        <rect x={0.5} y={0.5} width={W - 1} height={H - 1} fill="none" stroke="#3e5e3e" strokeWidth={1} />
 
         {minimap.dots.map((d, i) => {
           const cx = Math.max(4, Math.min(W - 4, d.x * sx));

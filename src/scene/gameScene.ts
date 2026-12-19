@@ -2,6 +2,8 @@ import * as Phaser from 'phaser';
 import { useGameStore, Player, GameObject, AgentIntent, MinimapDot, ScoreRow } from '@/store/gameStore';
 import { characters } from '@/data/characters';
 import { SummerPlains, preloadPlains, terrain } from './summerPlains';
+import { Clearing, creekX } from './clearing';
+import { paintValley } from './landscape';
 import { ONLINE_SIZE, landmarks, pickupLanes } from '../../server/src/plains';
 import { audioManager } from '@/utils/audioManager';
 import { buzz } from '@/lib/haptics';
@@ -262,7 +264,7 @@ export class GameScene extends Phaser.Scene {
   /**
    * Static art (props and ground decals) with its world bounds, for view culling.
    * Phaser draws every visible object each frame whether or not it's on screen, and the
-   * arena has ~4,400 props, most of them hedge. Hiding what's outside the camera is the
+   * arena has many props. Hiding what's outside the camera is the
    * difference between redrawing ~9,000 objects a frame and a few hundred.
    */
   private cullables: Array<{ obj: Phaser.GameObjects.Components.Visible; x0: number; y0: number; x1: number; y1: number; on: boolean }> = [];
@@ -300,8 +302,8 @@ export class GameScene extends Phaser.Scene {
   private facingAt: Record<string, number> = {};
   /** Each bot's heading (x part), smoothed over a few frames. */
   private botHeadX: Record<string, number> = {};
-  /** Distance from the map edge to the inside of the hedge ring. */
-  private arenaInset = 60;
+  private clearing!: Clearing;
+  private ripple!: (elapsed: number) => void;
 
   constructor() {
     super({ key: 'GameScene' });
@@ -311,6 +313,7 @@ export class GameScene extends Phaser.Scene {
     preloadPlains(this);
     // Prefix every load with the Vite base URL so assets resolve under any base path.
     const base = import.meta.env.BASE_URL;
+    this.load.image('plains-canopy', `${base}assets/plains/canopy.png`);
     // FreeEnviro grassland sheet — grass ground tile + tree/bush/dirt art. This single
     // sheet is the ONLY map tileset; ground is a seamless TileSprite, props are sub-rect
     // frames drawn as scaled images.
@@ -509,8 +512,8 @@ export class GameScene extends Phaser.Scene {
     this.mapWidth = (cols - 2 * borderThickness) * TECH_TILE_SIZE;
     this.mapHeight = (rows - 2 * borderThickness) * TECH_TILE_SIZE;
 
-    // Camera AND physics share the exact playable rect — the bush hedge IS the visible
-    // edge, with no empty margin beyond it to wander/teleport into.
+    // The backing forest fills the whole camera. Clearing supplies the actual
+    // playable perimeter to movement, spawn checks and the minimap.
     this.cameras.main.setBounds(0, 0, this.mapWidth, this.mapHeight);
     this.physics.world.setBounds(0, 0, this.mapWidth, this.mapHeight);
     this.cameras.main.setBackgroundColor(0x5e8038); // grass green behind the tilemap
@@ -830,7 +833,9 @@ export class GameScene extends Phaser.Scene {
         const holding = this.gsPlayers.find((p) => p.hasEgg);
         if (holding) holding.eggHeldMs = (holding.eggHeldMs ?? 0) + Math.min(delta, 250);
         const local = this.spectating ? undefined : this.gsPlayers.find(p => p.id === 'player');
-        this.plains.update(Date.now() - this.clockStart - 3000, local,
+        const elapsed = Date.now() - this.clockStart - 3000;
+        this.ripple(elapsed);
+        this.plains.update(elapsed, local,
           this.gsPlayers.filter(p => p === local || (p.isBot && this.agentAuthority)), this.gsPlayers);
         this.tryQueuedPower();
         this.updateMovement(dt);
@@ -1134,7 +1139,8 @@ export class GameScene extends Phaser.Scene {
     const objects: GameObject[] = [];
     const occupied = new Set<string>();
     const borderThickness = 12;
-    this.arenaInset = borderThickness * cell + PLAYER_SIZE;
+    this.clearing = new Clearing(this.mapWidth, this.mapHeight);
+    this.ripple = paintValley(this, this.clearing, this.mapWidth, this.mapHeight);
 
     // The build grid (cols×rows) tiles the playable area 1:1 (cols = mapWidth/cell), so
     // a cell maps straight to world px — NO border offset. (The old −borderThickness*cell
@@ -1180,20 +1186,6 @@ export class GameScene extends Phaser.Scene {
       }
       return false;
     };
-
-    // ── LAYER 1: Bush border — the map is surrounded by bushes on all 4 sides
-    //    (a dense, impassable hedge ring covering the FULL edge, incl. the outermost
-    //    cells, so the hedge is flush with the camera/physics boundary — no gaps).
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const isBorder = r < borderThickness || r > rows - borderThickness - 1 ||
-                         c < borderThickness || c > cols - borderThickness - 1;
-        if (isBorder) {
-          place(bushType(), c, r);
-          occupied.add(`${c},${r}`);
-        }
-      }
-    }
 
     // ── LAYER 2: Dirt crossroads through the centre + a spawn-plaza clearing ──
     // Wide overlapping dirt patches form continuous winding paths; trees drawn later
@@ -1261,9 +1253,10 @@ export class GameScene extends Phaser.Scene {
         if (Math.hypot(pcc - cc, pcr - cr) < plazaRadius) continue; // spawn plaza
 
         const roll = rng();
-        if (roll < 0.4) {
+        const grove = Math.hypot(pcc*cell-this.mapWidth/2+1390,pcr*cell-this.mapHeight/2+440)<460;
+        if (grove || roll < 0.25) {
           // Dense tree/bush grove — cover to weave through during a chase.
-          fillGrove(c, r, 0.5);
+          fillGrove(c, r, grove ? 0.42 : 0.32);
         } else if (roll < 0.62) {
           // Loose bush clump around a small clearing.
           for (let k = 0; k < 4; k++) {
@@ -1330,6 +1323,9 @@ export class GameScene extends Phaser.Scene {
     const clearings = [...pickupLanes(this.mapWidth, this.mapHeight).flat(), ...portals, ...springs, ...mud];
     const {x,y,width,gap,wall} = canyon;
     const props = objects.filter(o => {
+      // Keep a continuous playable route along the treeline and open banks.
+      if (this.clearing.edge(o.x+o.width/2, o.y+o.height/2).distance < 150) return false;
+      if (Math.abs(o.x+o.width/2-creekX(this.mapWidth,this.mapHeight,o.y)) < 160) return false;
       // Reserve both mouths and an outside lane around each cliff.
       if (o.x+o.width > x-140 && o.x < x+width+140 &&
           o.y+o.height > y-gap/2-wall-100 && o.y < y+gap/2+wall+100) return false;
@@ -1340,7 +1336,7 @@ export class GameScene extends Phaser.Scene {
       props.push({id:`cliff-${top}`, x, y:top, width, height:wall, type:'furniture', color:'#975539'});
       this.add.image(x,top,'plains-cliff').setOrigin(0).setDisplaySize(width,wall).setFlipX(top > y).setDepth(-3);
     }
-    return props;
+    return props.concat(this.clearing.forest);
   }
 
   // ===================== REFRESH-RESUME SNAPSHOT (single-player) =====================
@@ -2658,13 +2654,11 @@ export class GameScene extends Phaser.Scene {
     const blend = 1 - Math.exp(-6 * dt);
     this.camLeadX = Phaser.Math.Linear(this.camLeadX, dirX * CAMERA_MAX_LEAD_X, blend);
     this.camLeadY = Phaser.Math.Linear(this.camLeadY, dirY * CAMERA_MAX_LEAD_Y, blend);
-    this.camTargetX = human.x + this.camLeadX;
-    this.camTargetY = human.y + this.camLeadY;
-
     const halfW = cam.width / (2 * cam.zoom);
     const halfH = cam.height / (2 * cam.zoom);
-    this.camTargetX = Phaser.Math.Clamp(this.camTargetX, halfW, this.mapWidth - halfW);
-    this.camTargetY = Phaser.Math.Clamp(this.camTargetY, halfH, this.mapHeight - halfH);
+    const focus = this.clearing.inset(human.x + this.camLeadX, human.y + this.camLeadY, Math.min(100, halfH * 0.32));
+    this.camTargetX = Phaser.Math.Clamp(focus.x, halfW, this.mapWidth - halfW);
+    this.camTargetY = Phaser.Math.Clamp(focus.y, halfH, this.mapHeight - halfH);
     this.cameraTarget.setPosition(this.camTargetX, this.camTargetY);
   }
 
@@ -3038,13 +3032,9 @@ export class GameScene extends Phaser.Scene {
     this.botVel[bot.id] = { vx: old.vx + (vx - old.vx) * 0.3, vy: old.vy + (vy - old.vy) * 0.3 };
   }
 
-  /** Keep aim points inside the hedge ring so bots don't run into it chasing a projection. */
+  /** Keep projected intercepts on the playable side of the forest. */
   private clampToArena(x: number, y: number): { x: number; y: number } {
-    const m = this.arenaInset;
-    return {
-      x: Math.max(m, Math.min(this.mapWidth - m, x)),
-      y: Math.max(m, Math.min(this.mapHeight - m, y)),
-    };
+    return this.clearing.inset(x, y, PLAYER_SIZE + 12);
   }
 
   private wander(bot: Player, speed: number) {
@@ -3596,11 +3586,9 @@ export class GameScene extends Phaser.Scene {
 
   private leap(p: Player, range: number) {
     const angle = this.aim(p);
-    // Jump across obstacles, but never land inside one or beyond the hedge.
+    // Jump across obstacles, but never land inside one or beyond the treeline.
     for (let r = range; r >= 24; r -= 8) {
       const x = p.x + Math.cos(angle)*r, y = p.y + Math.sin(angle)*r;
-      const edge = this.arenaInset;
-      if (x < edge || x > this.mapWidth-edge || y < edge || y > this.mapHeight-edge) continue;
       if (this.getCollidingObject(x,y,PLAYER_SIZE)) continue;
       this.spawnSparkBurst(p.x,p.y,0xffc93c,8,54,260);
       p.x = x; p.y = y;
