@@ -44,6 +44,8 @@ export function terrain(w: number, h: number) {
         [1540, 510],
       ]) {
         if (dx === 1 && dy === -1 && x === 650) continue; // north cliff
+        if (dx === -1 && dy === 1 && x === 1040) continue; // stream
+        if (x === 1540 && dy === 1) continue; // southern forest bays
         mud.push({ x: centre.x + dx * x, y: centre.y + dy * y });
       }
       for (const [x, y] of [
@@ -79,7 +81,11 @@ export class SummerPlains {
   private points: Site[];
   private schedule: ReturnType<typeof planPlains>['schedule'];
   private portals: Point[];
-  private gates: { sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text }[];
+  private gates: {
+    sprite: Phaser.GameObjects.Image;
+    label: Phaser.GameObjects.Text;
+    aura: Phaser.GameObjects.Graphics;
+  }[];
   private insideGate = new Set<string>();
   private controlled: Player[] = [];
   private ground: ReturnType<typeof terrain>;
@@ -106,6 +112,7 @@ export class SummerPlains {
     this.portals = landmarks(w, h).portals;
     this.gates = this.portals.map((p) => ({
       sprite: scene.add.image(p.x, p.y, 'plains-portal').setScale(3).setDepth(-3),
+      aura: scene.add.graphics({ x: p.x, y: p.y }).setDepth(-2.5),
       label: scene.add
         .text(p.x, p.y + 54, '', {
           fontFamily: 'VT323',
@@ -211,9 +218,37 @@ export class SummerPlains {
 
   private updateGates(t: number) {
     const remaining = Math.max(0, Math.ceil((this.state.gateUntil - t) / 1000));
-    this.gates.forEach(({ sprite, label }, i) => {
+    this.gates.forEach(({ sprite, label, aura }, i) => {
       sprite.setTint(remaining ? 0x716b80 : 0xffffff);
       label.setText(remaining ? `${remaining}s` : i ? '← West gate' : 'East gate →');
+      aura.clear();
+      if (remaining || !this.scene.cameras.main.worldView.contains(sprite.x, sprite.y)) return;
+      const tick = Math.floor(t / 85);
+      const pulse = tick % 19;
+      const shimmer = 0.13 + 0.07 * Math.sin(tick * 0.33);
+      aura.fillStyle(0xb562ff, shimmer).fillEllipse(0, 0, 143, 120);
+      // Orbiting runes, a stepped violet ripple and a rising trail of embers.
+      aura.fillStyle(0xc798ff, (19 - pulse) / 24);
+      for (let n = 0; n < 60; n++) {
+        const a = (n * Math.PI) / 30;
+        aura.fillRect(
+          Math.round(Math.cos(a) * (19 + pulse * 0.45)) * 3,
+          Math.round(Math.sin(a) * (16 + pulse * 0.34)) * 3,
+          3,
+          3,
+        );
+      }
+      for (let n = 0; n < 12; n++) {
+        const a = (n * Math.PI) / 6 + tick * 0.11;
+        const r = 8 + Math.sin(tick * 0.18 + n) * 2;
+        aura.fillStyle(n % 3 ? 0xd89aff : 0x9afaff, 0.9);
+        aura.fillRect(Math.round(Math.cos(a) * r) * 3, Math.round(Math.sin(a) * r * 0.82) * 3, 3, 3);
+        const rise = (tick + 7 * n) % 26;
+        const x = Math.round(Math.sin(n * 3.7 + tick * 0.04) * 16) * 3;
+        aura.fillStyle(n % 2 ? 0xedcfff : 0x96eeff, 1 - rise / 28);
+        aura.fillRect(x, -rise * 3, 3, 3);
+        if (rise >= 7 && rise <= 10) aura.fillRect(x - 3, -rise * 3, 9, 3).fillRect(x, -rise * 3 - 3, 3, 9);
+      }
     });
     for (const p of this.controlled) {
       const index = this.portals.findIndex((g) => distance(g, p) <= 42);
