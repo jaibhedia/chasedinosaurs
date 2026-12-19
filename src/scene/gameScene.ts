@@ -693,7 +693,7 @@ export class GameScene extends Phaser.Scene {
         p.x = exit.x;
         p.y = exit.y;
         useGameStore.getState().updatePlayer(p.id, exit);
-        this.spawnSparkBurst(p.x,p.y,0x5fcde4,16,80,320);
+        this.spawnSparkBurst(p.x,p.y,0xffc04a,12,60,270);
         const body=this.playerSprites[p.id]?.getByName('dino') as Phaser.GameObjects.Sprite;
         if(body){
           body.setScale(SPRITE_SCALE*0.45,SPRITE_SCALE*1.2);

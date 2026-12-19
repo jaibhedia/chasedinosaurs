@@ -73,15 +73,20 @@ export function contours(w: number, h: number) {
   // The northern spur and its detached tip share a sinuous seam. Reverse
   // the island winding so normals on both banks point into playable grass.
   const seam = [
-    [340, -565],
-    [510, -600],
+    [335, -525],
+    [440, -615],
+    [535, -664],
+    [615, -625],
     [700, -540],
-    [890, -475],
-    [1070, -550],
+    [800, -445],
+    [890, -420],
+    [975, -472],
+    [1080, -590],
   ];
-  outer.splice(8, 1, local([310, -835]), ...seam.map(([x, y]) => local([x, y - 92])), local([1130, -890]));
+  const halfWidth = 72;
+  outer.splice(8, 1, local([310, -835]), ...seam.map(([x, y]) => local([x, y - halfWidth])), local([1130, -890]));
   const tip = [
-    ...seam.map(([x, y]) => local([x, y + 92])),
+    ...seam.map(([x, y]) => local([x, y + halfWidth])),
     ...[
       [1150, -310],
       [930, -175],

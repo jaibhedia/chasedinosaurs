@@ -106,16 +106,13 @@ export function paintValley(scene: Phaser.Scene, clearing: Clearing, w: number, 
   // The forest floor and overlapping crowns continue to every screen edge.
   // Keep the frontier brighter and vary both size and spacing to avoid a hedge.
   ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, 0, width, height);
+  const woodland = new Path2D();
+  woodland.rect(0, 0, width, height);
   for (const path of clearing.paths) {
-    for (const [i, p] of path.entries()) {
-      if (i === 0) ctx.moveTo(p.x / unit, p.y / unit);
-      else ctx.lineTo(p.x / unit, p.y / unit);
-    }
-    ctx.closePath();
+    path.forEach(({ x, y }, i) => (i ? woodland.lineTo(x / unit, y / unit) : woodland.moveTo(x / unit, y / unit)));
+    woodland.closePath();
   }
-  ctx.clip('evenodd');
+  ctx.clip(woodland, 'evenodd');
   block(0, 0, width, height, '#174630');
   for (let y = -12; y < height + 30; y += 25) {
     for (let x = -12; x < width + 30; x += 32) {
@@ -141,6 +138,36 @@ export function paintValley(scene: Phaser.Scene, clearing: Clearing, w: number, 
           tuft(x - (dy * 12) / len, y + (dx * 12) / len);
       }
     });
+  // Plant along the actual banks, clipping the foreground stalks to the
+  // forest footprint so the winding shortcut stays readable at full speed.
+  const bamboo = scene.textures.get('plains-bamboo').getSourceImage() as HTMLImageElement;
+  ctx.save();
+  ctx.clip(woodland, 'evenodd');
+  for (const [index, path] of clearing.paths.entries()) {
+    for (let x = w / 2 + 347; x < w / 2 + 1080; x += 79 + rnd(31)) {
+      const cuts: number[] = [];
+      path.forEach((a, i) => {
+        const b = path[(i + 1) % path.length];
+        if (a.x > x !== b.x > x) cuts.push(a.y + ((b.y - a.y) * (x - a.x)) / (b.x - a.x));
+      });
+      const bankY = Math.min(...cuts);
+      if (!Number.isFinite(bankY)) continue;
+      const size = 50 + rnd(26);
+      const top = bankY / unit - (index === 0 ? size - 4 : 8 + rnd(12));
+      ctx.drawImage(
+        bamboo,
+        rnd(4) * 72,
+        0,
+        72,
+        80,
+        Math.round(x / unit - size * 0.45),
+        Math.round(top),
+        Math.round(size * 0.9),
+        size,
+      );
+    }
+  }
+  ctx.restore();
   texture.refresh();
   texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
   scene.add.image(0, 0, key).setOrigin(0).setScale(unit).setDepth(-6);

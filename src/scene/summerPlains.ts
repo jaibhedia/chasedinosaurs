@@ -22,7 +22,7 @@ import { getGameSocket } from '@/lib/socketBridge';
 import { audioManager } from '@/utils/audioManager';
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
-const assets = [...Object.keys(items), 'spring', 'glow', 'meteor', 'embers', 'magma'];
+const assets = [...Object.keys(items), 'spring', 'glow', 'meteor', 'embers', 'magma', 'bamboo'];
 const mudFrame = { frameWidth: 80, frameHeight: 48 };
 const instructions = {
   'Meteor shower': 'Dodge strikes and hot lava!',
@@ -31,8 +31,8 @@ const instructions = {
 };
 export function preloadPlains(scene: Phaser.Scene) {
   scene.load.spritesheet('plains-portal', `${import.meta.env.BASE_URL}assets/plains/portal.png`, {
-    frameWidth: 64,
-    frameHeight: 72,
+    frameWidth: 48,
+    frameHeight: 64,
   });
   scene.load.spritesheet('plains-mud', `${import.meta.env.BASE_URL}assets/plains/mud.png`, mudFrame);
   for (const id of assets) scene.load.image(`plains-${id}`, `${import.meta.env.BASE_URL}assets/plains/${id}.png`);
@@ -125,21 +125,21 @@ export class SummerPlains {
     this.points = plan.points;
     this.schedule = plan.schedule;
     this.portals = landmarks(w, h).portals;
-    for (const p of this.portals) scene.add.ellipse(p.x, p.y + 24, 105, 20, 0x291939, 0.42).setDepth(-4);
+    for (const p of this.portals) scene.add.ellipse(p.x, p.y + 21, 60, 12, 0x472d15, 0.35).setDepth(-4);
     this.gates = this.portals.map((p) => ({
-      sprite: scene.add.image(p.x, p.y, 'plains-portal').setOrigin(0.5, 0.92).setScale(3).setDepth(-3),
+      sprite: scene.add.image(p.x, p.y, 'plains-portal').setOrigin(0.5, 0.92).setScale(2).setDepth(-3),
       glow: scene.add
-        .image(p.x, p.y - 54, 'plains-glow')
-        .setScale(3)
+        .image(p.x, p.y - 48, 'plains-glow')
+        .setScale(2)
         .setDepth(-3.5)
         .setBlendMode(Phaser.BlendModes.ADD),
       aura: scene.add.graphics({ x: p.x, y: p.y }).setDepth(-2.5),
       label: scene.add
-        .text(p.x, p.y + 54, '', {
+        .text(p.x, p.y + 34, '', {
           fontFamily: 'VT323',
-          fontSize: '21px',
-          color: '#9deaff',
-          stroke: '#211829',
+          fontSize: '18px',
+          color: '#ffe29a',
+          stroke: '#472916',
           strokeThickness: 5,
         })
         .setOrigin(0.5, 0)
@@ -265,20 +265,20 @@ export class SummerPlains {
         .image(p.x, p.y - 42, 'plains-glow')
         .setDepth(7800)
         .setBlendMode(Phaser.BlendModes.ADD)
-        .setScale(entering ? 2 : 0.2, 2.7);
+        .setScale(entering ? 1.4 : 0.2, 1.7);
       this.scene.tweens.add({
         targets: flare,
-        scaleX: entering ? 0.1 : 3.5,
+        scaleX: entering ? 0.1 : 2.2,
         alpha: 0,
         duration: 210,
         onComplete: () => flare.destroy(),
       });
       for (let n = 0; n < 12; n++) {
         const a = (n * Math.PI) / 6,
-          dx = 95 * Math.cos(a),
-          dy = 76 * Math.sin(a);
+          dx = 62 * Math.cos(a),
+          dy = 51 * Math.sin(a);
         const mote = this.scene.add
-          .rectangle(p.x + (entering ? dx : 0), p.y - 32 + (entering ? dy : 0), 15, 4, n % 2 ? 0xadfaff : 0xe6abff)
+          .rectangle(p.x + (entering ? dx : 0), p.y - 32 + (entering ? dy : 0), 10, 3, n % 2 ? 0xffecac : 0xffa436)
           .setRotation(a)
           .setDepth(7801);
         this.scene.tweens.add({
@@ -299,20 +299,20 @@ export class SummerPlains {
       sprite.setTint(remaining ? 0x716b80 : 0xffffff);
       sprite
         .setFrame(remaining ? 0 : Math.floor(t / 95) % 8)
-        .setY(this.portals[i].y + Math.round(6 * Math.sin(t / 410)));
+        .setY(this.portals[i].y + Math.round(4 * Math.sin(t / 410)));
       label.setText(remaining ? `${remaining}s` : i ? '← West gate' : 'East gate →');
       aura.clear();
-      glow.setAlpha(remaining ? 0 : 0.67 + 0.22 * Math.sin(t / 490));
+      glow.setAlpha(remaining ? 0 : 0.4 + 0.13 * Math.sin(t / 490));
       if (remaining) return;
       const tick = Math.floor(t / 85);
       // Wisps drifting off the fracture.
-      for (let n = 0; n < 30; n++) {
+      for (let n = 0; n < 16; n++) {
         const rise = (tick + 13 * n) % 59;
-        const x = Math.round(Math.sin(n * 7.15) * (n % 2 ? 8 : 34) + 2 * Math.sin(n + tick / 8)) * 3;
-        const y = 18 - rise * 3;
-        aura.fillStyle(n % 3 ? 0xf8deff : 0x91faff, Math.sin((Math.PI * rise) / 59));
-        aura.fillRect(x, y, 3, 3);
-        if ((rise + n) % 31 < 3) aura.fillRect(x - 3, y, 9, 3).fillRect(x, y - 3, 3, 9);
+        const x = Math.round(Math.sin(n * 7.15) * (n % 2 ? 8 : 23) + 2 * Math.sin(n + tick / 8)) * 2;
+        const y = 12 - rise * 2;
+        aura.fillStyle(n % 3 ? 0xfff4ba : 0xffb638, Math.sin((Math.PI * rise) / 59));
+        aura.fillRect(x, y, 2, 2);
+        if ((rise + n) % 31 < 3) aura.fillRect(x - 2, y, 6, 2).fillRect(x, y - 2, 2, 6);
       }
     });
     for (const p of this.controlled) {
@@ -406,7 +406,7 @@ export class SummerPlains {
   markers(): MinimapDot[] {
     const dots: MinimapDot[] = this.portals.map((p) => ({
       ...p,
-      color: this.elapsed < this.state.gateUntil ? '#726479' : '#da98ff',
+      color: this.elapsed < this.state.gateUntil ? '#796449' : '#ffa63a',
       kind: 'portal',
     }));
     for (const d of this.drops) if (d.visible) dots.push({ x: d.x, y: d.y, color: '#5fcde4', kind: 'pickup' });
