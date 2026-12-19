@@ -6,8 +6,15 @@ everyone else hunts them. Whoever is holding it when the timer hits zero wins.
 - **Solo** against three bots on Easy, Normal or Hard. Works offline.
 - **Multiplayer** with up to four players over room codes or public rooms. Bots fill the
   empty seats. Proximity voice chat.
-- Four dinos, each with a power that unlocks 15 seconds in: Super Speed, Quick Blast,
-  Invincibility Shield, Teleport.
+- Four dinos, each with a passive and a power that unlocks five seconds after GO:
+  Super Speed, directional Quick Blast, Invincibility Shield or Blink.
+- Run over a pickup (cyan cross on the map). Use the item with E, controller X or its
+  touch button. Space, controller A or the bolt triggers your dino's own power.
+- Summer Plains: purple rings link the east and west gates. Both close for two seconds
+  after a crossing. Use the narrow northern canyon to cut through or circle the cliffs.
+- One event per solo round, one or two online. Dodge meteor circles, race for the bonus
+  item near centre during Pickup Rush, or enjoy double recharge during Power Surge.
+  Up to three regular pickups share the whole map. Each site spawns at most twice.
 
 Play: **https://chasedinosaurs.fun** · Roadmap: [`ROADMAP.md`](ROADMAP.md)
 

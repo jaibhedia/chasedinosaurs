@@ -1,6 +1,8 @@
 import * as Phaser from 'phaser';
 import { useGameStore, Player, GameObject, AgentIntent, MinimapDot, ScoreRow } from '@/store/gameStore';
 import { characters } from '@/data/characters';
+import { SummerPlains, preloadPlains, terrain } from './summerPlains';
+import { ONLINE_SIZE, landmarks, pickupLanes } from '../../server/src/plains';
 import { audioManager } from '@/utils/audioManager';
 import { buzz } from '@/lib/haptics';
 import { cannedLine, type VoiceEvent } from './botVoice';
@@ -40,11 +42,10 @@ const BLAST_KNOCK_MS = 320;
 const BLAST_STUN_MS = 1200;
 /** How long an overhead taunt bubble stays up after it arrives. */
 const TAUNT_TTL_MS = 4000;
-/** First power-up unlocks 15s into the match (matches the base reload cadence). */
-const POWER_UP_UNLOCK_TIME_MS = 15000;
+const POWER_UP_UNLOCK_TIME_MS = 5000;
 /** Bot move speed = character.speed * mult * dt (human baseline uses 120 px/s). */
 /** Bot speed when carrying the egg — close to hunters so a holder can actually flee + juke. */
-const BOT_SPEED_HOLDER = 110;
+const BOT_SPEED_HOLDER = 106.2;
 /** Bot speed when chasing the egg-holder (slightly faster than the holder, so they can close gaps). */
 const BOT_SPEED_HUNTER = 118;
 const CHASE_FLEE_RADIUS = 380;
@@ -52,7 +53,7 @@ const CHASE_FLEE_PUSH = 2.6;
 /** Same-frame retake protection: after an egg transfer, the previous holder can't yank it back inside this window. */
 const TAG_BACK_BLOCK_MS = 1000;
 /** Slight speed penalty for the egg-holder so they can be caught without relying completely on power-ups. */
-const EGG_HOLDER_SPEED_MULT = 0.95;
+const EGG_HOLDER_SPEED_MULT = 0.9;
 /** After grabbing/stealing the egg, the new holder is steal-proof for this long (keep-away grace). */
 const EGG_GRACE_MS = 1800;
 const TECH_ROOM_BG_KEY = 'tech_room_bg';
@@ -73,8 +74,8 @@ const GRASS_FILL_KEY = 'grass_fill'; // standalone 16px grass texture for seamle
 // Arena is 25% smaller on each axis than the original 240×160 so players cross paths
 // faster and the egg changes hands more often.
 // ~15% bigger than launch (180x120): more room to run with two-minute matches.
-const MP_MAP_COLS = 204;
-const MP_MAP_ROWS = 136;
+const MP_MAP_COLS = ONLINE_SIZE.w / TECH_TILE_SIZE + 24;
+const MP_MAP_ROWS = ONLINE_SIZE.h / TECH_TILE_SIZE + 24;
 const SUMMER_SCENE_KEYS = [
   'summer_scene_1',
   'summer_scene_2',
@@ -96,7 +97,7 @@ const STICK_DEADZONE = 0.15;
 const STICK_FULL = 0.6;
 /** A power tap this early (ms) before the power is ready still fires when it becomes ready. */
 const POWER_BUFFER_MS = 400;
-const SPEED_BOOST_MULT = 2.5;
+const SPEED_BOOST_MULT = 1.6;
 /** Minimum time a dino keeps facing one way after turning. */
 const FACING_HOLD_MS = 180;
 const REMOTE_PLAYER_SPRITE_FOLLOW = 0.4;
@@ -229,7 +230,7 @@ export class GameScene extends Phaser.Scene {
   /** New egg holder is steal-proof until this timestamp (keep-away grace). */
   private eggGraceUntil = 0;
   private tagBackBlock: { newChaserId: string; prevChaserId: string; until: number } | null = null;
-  private gameStartTime = 0;
+  private plains!: SummerPlains;
   private currentPhase: 'countdown' | 'playing' = 'countdown';
   private countdownTimer = 3;
   /** Match length in seconds: 1 minute solo, 2 minutes online (the server's clock). */
@@ -307,6 +308,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   preload() {
+    preloadPlains(this);
     // Prefix every load with the Vite base URL so assets resolve under any base path.
     const base = import.meta.env.BASE_URL;
     // FreeEnviro grassland sheet — grass ground tile + tree/bush/dirt art. This single
@@ -430,7 +432,6 @@ export class GameScene extends Phaser.Scene {
     const { selectedCharacter, setGamePhase, setPlayers, setGameObjects, setTimeRemaining, setCountdownTimer } = store;
     if (!selectedCharacter) return;
 
-    this.gameStartTime = this.serverStartTime || Date.now();
     this.botMind = {};
     this.tauntBubbles = {};
     this.lastVoiceAt = 0;
@@ -678,6 +679,27 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.gsPlayers = finalPlayers;
+    this.plains = new SummerPlains(this, {
+      w: this.mapWidth, h: this.mapHeight, online: this.isOnlineMp,
+      roomCode: this.roomCode, uid: this.isOnlineMp ? this.localUserId! : 'player',
+      seed: this.isOnlineMp ? this.serverStartTime! : restored?.plains?.seed ?? Date.now(),
+      restored: restored?.plains?.field,
+      jump: (p, range) => this.leap(p, range),
+      transit: (p, exit) => {
+        this.spawnPulse(p.x,p.y,0x5fcde4,50,10,0.8,220);
+        p.x = exit.x;
+        p.y = exit.y;
+        useGameStore.getState().updatePlayer(p.id, exit);
+        this.spawnSparkBurst(p.x,p.y,0x5fcde4,16,80,320);
+        if (p.id === 'player') audioManager.play('power-use');
+      },
+      impact: (p, origin) => {
+        const angle = Math.atan2(p.y-origin.y, p.x-origin.x);
+        this.knockAway(p, angle, 700);
+        this.spawnSparkBurst(p.x, p.y, 0xffc93c, 8, 60, 300);
+      },
+      label: (p, text, color) => this.spawnPowerLabel(p, text, color),
+    });
     setPlayers(finalPlayers);
     finalPlayers.forEach(p => this.createPlayerSprite(p));
     // A spectator's own dino is never shown (and never moves, claims or uses a power).
@@ -729,6 +751,7 @@ export class GameScene extends Phaser.Scene {
       const k = e.key.toLowerCase();
       if (ARROWS.has(k)) e.preventDefault(); // arrows would scroll the page
       this.gsKeys[k] = true;
+      if (k === 'e' && !e.repeat) this.plains.use();
       if (k === ' ' && this.currentPhase === 'playing') {
         e.preventDefault(); // space would scroll / trigger a focused button
         if (!e.repeat) {
@@ -806,6 +829,9 @@ export class GameScene extends Phaser.Scene {
         // Time with the egg, for the results table. Online the server's tally replaces it.
         const holding = this.gsPlayers.find((p) => p.hasEgg);
         if (holding) holding.eggHeldMs = (holding.eggHeldMs ?? 0) + Math.min(delta, 250);
+        const local = this.spectating ? undefined : this.gsPlayers.find(p => p.id === 'player');
+        this.plains.update(Date.now() - this.clockStart - 3000, local,
+          this.gsPlayers.filter(p => p === local || (p.isBot && this.agentAuthority)), this.gsPlayers);
         this.tryQueuedPower();
         this.updateMovement(dt);
         this.updateBots(dt);
@@ -1297,7 +1323,24 @@ export class GameScene extends Phaser.Scene {
       else if (k < 0.85) decal('dirt_small', c, r, -9, 2, 0.9);
     }
 
-    return objects;
+    // Keep pickup and terrain footprints accessible without changing the RNG
+    // sequence for the rest of the forest.
+    const { springs, mud } = terrain(this.mapWidth, this.mapHeight);
+    const { portals, canyon } = landmarks(this.mapWidth, this.mapHeight);
+    const clearings = [...pickupLanes(this.mapWidth, this.mapHeight).flat(), ...portals, ...springs, ...mud];
+    const {x,y,width,gap,wall} = canyon;
+    const props = objects.filter(o => {
+      // Reserve both mouths and an outside lane around each cliff.
+      if (o.x+o.width > x-140 && o.x < x+width+140 &&
+          o.y+o.height > y-gap/2-wall-100 && o.y < y+gap/2+wall+100) return false;
+      return !clearings.some(p => o.x+o.width > p.x-90 && o.x < p.x+90 &&
+        o.y+o.height > p.y-68 && o.y < p.y+68);
+    });
+    for (const top of [y-gap/2-wall, y+gap/2]) {
+      props.push({id:`cliff-${top}`, x, y:top, width, height:wall, type:'furniture', color:'#975539'});
+      this.add.image(x,top,'plains-cliff').setOrigin(0).setDisplaySize(width,wall).setFlipX(top > y).setDepth(-3);
+    }
+    return props;
   }
 
   // ===================== REFRESH-RESUME SNAPSHOT (single-player) =====================
@@ -1316,6 +1359,7 @@ export class GameScene extends Phaser.Scene {
       const snap = {
         v: 1, savedAt: Date.now(), mapId: this.mapId, gameMode: this.gameMode,
         userId: store.userId ?? null, gameTimer: this.gameTimer,
+        plains: this.plains.snapshot(),
         eggOwnerId: store.eggOwnerId, eggPosition: store.eggPosition,
         players: this.gsPlayers.map((p) => ({
           id: p.id, x: Math.round(p.x), y: Math.round(p.y), characterId: p.character.id,
@@ -1343,7 +1387,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Rebuild the players + egg + timer from a fresh snapshot, or null to start normally. */
-  private tryRestoreSnapshot(objects: GameObject[]): { players: Player[]; gameTimer: number; eggOwnerId: string | null; eggPosition: { x: number; y: number } | null } | null {
+  private tryRestoreSnapshot(objects: GameObject[]): { players: Player[]; gameTimer: number; plains?: ReturnType<SummerPlains['snapshot']>; eggOwnerId: string | null; eggPosition: { x: number; y: number } | null } | null {
     if (!this.snapshotEligible()) return null;
     let snap: any;
     try {
@@ -1376,7 +1420,7 @@ export class GameScene extends Phaser.Scene {
       });
     }
     if (!players.some((p) => p.id === 'player')) return null;
-    return { players, gameTimer: snap.gameTimer, eggOwnerId: snap.eggOwnerId ?? null, eggPosition: snap.eggPosition ?? null };
+    return { players, gameTimer: snap.gameTimer, plains: snap.plains, eggOwnerId: snap.eggOwnerId ?? null, eggPosition: snap.eggPosition ?? null };
   }
 
   /** Closest collision-free point to (x,y); falls back to a safe spawn. */
@@ -2530,7 +2574,7 @@ export class GameScene extends Phaser.Scene {
     const eggMul = human.hasEgg ? EGG_HOLDER_SPEED_MULT : 1;
     const now = Date.now();
     const slowEffectMul = (human.slowedUntil && human.slowedUntil > now) ? 0.3 : 1.0;
-    const speedPxPerSec = human.character.speed * 120 * speedMul * infernoMul * eggMul * slowEffectMul;
+    const speedPxPerSec = human.character.speed * 120 * speedMul * infernoMul * eggMul * slowEffectMul * this.plains.speed(human);
     let dirX = 0;
     let dirY = 0;
     // How hard to run, 0..1. Keys are always full speed; the stick is analog.
@@ -2564,7 +2608,7 @@ export class GameScene extends Phaser.Scene {
     // Crisp accel/decel at the zoomed-in scale. Reversing gets the stopping rate, so a
     // turn-around doesn't coast through a slow patch in the middle.
     const reversing = hasInput && vel.vx * targetVx + vel.vy * targetVy < 0;
-    const accelBlend = 1 - Math.exp(-(reversing ? 40 : 32) * dt);
+    const accelBlend = 1 - Math.exp(-(human.character.spriteId === 'doux' ? 64 : reversing ? 40 : 32) * dt);
     const dragBlend = 1 - Math.exp(-40 * dt);
     vel.vx = Phaser.Math.Linear(vel.vx, targetVx, hasInput ? accelBlend : dragBlend);
     vel.vy = Phaser.Math.Linear(vel.vy, targetVy, hasInput ? accelBlend : dragBlend);
@@ -2736,6 +2780,7 @@ export class GameScene extends Phaser.Scene {
       kind: p.id === 'player' ? 'self' : p.isBot ? 'agent' : 'human',
     }));
     const egg = useGameStore.getState().eggPosition;
+    dots.unshift(...this.plains.markers());
     if (egg) dots.push({ x: egg.x, y: egg.y, color: '#facc15', kind: 'egg' });
     useGameStore.getState().setMinimap({ w: this.mapWidth, h: this.mapHeight, dots });
   }
@@ -2791,7 +2836,7 @@ export class GameScene extends Phaser.Scene {
       // Holder is slower (target); hunters are faster (so they can close the gap).
       const baseMult = bot.hasEgg ? BOT_SPEED_HOLDER : BOT_SPEED_HUNTER;
       const personaMul = PERSONA_SPEED[bot.persona ?? 'sneaky'] ?? 1;
-      const pxPerSec = bot.character.speed * baseMult * speedMul * slowMul * personaMul * speedRamp;
+      const pxPerSec = bot.character.speed * baseMult * speedMul * slowMul * personaMul * speedRamp * this.plains.speed(bot);
       const speed = pxPerSec * dt;
 
       if (bot.hasEgg) {
@@ -3216,12 +3261,12 @@ export class GameScene extends Phaser.Scene {
   private updateTaggingMp() {
     const store = useGameStore.getState();
     const now = Date.now();
-    const tagDist = Math.max(TAG_DISTANCE, PLAYER_SIZE * 2.2);
     const holder = this.gsPlayers.find((p) => p.hasEgg);
     const eggPos = holder ? null : store.eggPosition;
     const canSteal = now >= this.eggGraceUntil && now - this.lastTagTime >= TAG_COOLDOWN;
 
     const tryClaim = (p: Player) => {
+      const tagDist = Math.max(TAG_DISTANCE, PLAYER_SIZE * 2.2) + this.plains.reach(p);
       if (p.hasEgg) return;
       if (eggPos) {
         if (Math.hypot(p.x - eggPos.x, p.y - eggPos.y) <= tagDist) this.claimEgg(p.id === 'player' ? this.localUserId : p.userId);
@@ -3251,7 +3296,7 @@ export class GameScene extends Phaser.Scene {
       const eggPos = store.eggPosition;
       if (eggPos) {
         for (const p of this.gsPlayers) {
-          if (Math.hypot(p.x - eggPos.x, p.y - eggPos.y) <= effectiveTagDistance) {
+          if (Math.hypot(p.x - eggPos.x, p.y - eggPos.y) <= effectiveTagDistance + this.plains.reach(p)) {
             p.hasEgg = true;
             p.eggHoldCount = (p.eggHoldCount || 0) + 1;
             store.updatePlayer(p.id, { hasEgg: true, eggHoldCount: p.eggHoldCount });
@@ -3293,12 +3338,12 @@ export class GameScene extends Phaser.Scene {
         continue;
       }
       const dist = Math.hypot(holder.x - target.x, holder.y - target.y);
-      if (dist <= effectiveTagDistance) {
+      if (dist <= effectiveTagDistance + this.plains.reach(target)) {
         // Knock the players apart so the new holder gets a moment of breathing room.
         const angle = Math.atan2(holder.y - target.y, holder.x - target.x);
         const cos = Math.cos(angle);
         const sin = Math.sin(angle);
-        const pushHolder = 50; // Reduced knockback to prevent clipping and feeling jarring
+        const pushHolder = holder.character.spriteId === 'mort' ? 25 : 50;
         const pullChallenger = 10;
         let hx = holder.x + cos * pushHolder;
         let hy = holder.y + sin * pushHolder;
@@ -3413,8 +3458,8 @@ export class GameScene extends Phaser.Scene {
   private spawnPowerLabel(player: Player, text: string, color: string) {
     const label = this.add
       .text(player.x, player.y - 74, text, {
-        fontSize: '16px',
-        fontFamily: 'Arial Black',
+        fontSize: '21px',
+        fontFamily: 'VT323',
         color,
         stroke: '#04111f',
         strokeThickness: 5,
@@ -3459,7 +3504,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private updatePowerUps(_dt: number) {
-    const elapsed = Date.now() - this.gameStartTime;
+    const elapsed = Date.now() - this.clockStart - 3000;
     const deltaMs = _dt * 1000;
     this.gsPlayers.forEach((p) => {
       // Active-effect lifetime — dt-based, so it advances only while playing (pauses
@@ -3481,7 +3526,8 @@ export class GameScene extends Phaser.Scene {
 
       const cooldown = p.powerUpCooldown ?? 0;
       if (cooldown > 0) {
-        const nextCooldown = Math.max(0, cooldown - deltaMs);
+        const rate = this.plains.active(p) === 'hourglass' ? 3 : this.plains.surge ? 2 : 1;
+        const nextCooldown = Math.max(0, cooldown - deltaMs * rate);
         const becameReady = nextCooldown <= 0;
         p.powerUpCooldown = nextCooldown;
         if (becameReady) {
@@ -3503,16 +3549,6 @@ export class GameScene extends Phaser.Scene {
         useGameStore.getState().updatePlayer(p.id, { powerUpReady: true, powerUpCooldown: 0 });
       }
     });
-  }
-
-  /**
-   * Power-up reload cadence shortens as the clock winds down so the endgame gets
-   * frantic: 15s for most of the match, 10s in the last minute, 5s in the last 30s.
-   */
-  private powerUpReloadMs(): number {
-    if (this.gameTimer <= 30) return 5000;
-    if (this.gameTimer <= 60) return 10000;
-    return 15000;
   }
 
   /**
@@ -3546,17 +3582,45 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  private aim(p: Player) {
+    const { vx, vy } = this.velocityOf(p);
+    if (p.id === 'player') {
+      const k = this.gsKeys;
+      const dx = Number(!!(k.d || k.arrowright)) - Number(!!(k.a || k.arrowleft));
+      const dy = Number(!!(k.s || k.arrowdown)) - Number(!!(k.w || k.arrowup));
+      if (dx || dy) return Math.atan2(dy, dx);
+      if (Math.hypot(touchInput.x, touchInput.y) > STICK_DEADZONE) return Math.atan2(touchInput.y, touchInput.x);
+    }
+    return Math.hypot(vx,vy) > 10 ? Math.atan2(vy,vx) : this.facingLeft[p.id] ? Math.PI : 0;
+  }
+
+  private leap(p: Player, range: number) {
+    const angle = this.aim(p);
+    // Jump across obstacles, but never land inside one or beyond the hedge.
+    for (let r = range; r >= 24; r -= 8) {
+      const x = p.x + Math.cos(angle)*r, y = p.y + Math.sin(angle)*r;
+      const edge = this.arenaInset;
+      if (x < edge || x > this.mapWidth-edge || y < edge || y > this.mapHeight-edge) continue;
+      if (this.getCollidingObject(x,y,PLAYER_SIZE)) continue;
+      this.spawnSparkBurst(p.x,p.y,0xffc93c,8,54,260);
+      p.x = x; p.y = y;
+      useGameStore.getState().updatePlayer(p.id, { x,y });
+      this.spawnPulse(x,y,0x5fcde4,18,62,0.6,280);
+      break;
+    }
+  }
+
   private activatePowerUp(player: Player) {
     if (!player.powerUpReady || player.powerUpActive || player.powerUpCooldown) return;
     const pu = player.character.powerUp;
     player.powerUpActive = true;
     player.powerUpReady = false;
-    const reloadMs = this.powerUpReloadMs();
+    const reloadMs = pu.cooldown;
     player.powerUpCooldown = reloadMs;
     player.powerUpCooldownMax = reloadMs;
     // Active-effect lifetime is counted down by updatePowerUps (dt-based), so it
     // can never get stuck on pause or background-tab setTimeout throttling.
-    player.powerUpActiveMs = pu.type === 'teleport' ? 650 : pu.duration;
+    player.powerUpActiveMs = pu.duration;
     const store = useGameStore.getState();
     store.updatePlayer(player.id, {
       powerUpActive: true,
@@ -3607,7 +3671,7 @@ export class GameScene extends Phaser.Scene {
         break;
       case 'earthquake':
         // Quick Blast (the type keeps its old name on the wire and in the server).
-        this.quickBlast(player.x, player.y, player.id);
+        this.quickBlast(player.x, player.y, player.id, this.aim(player));
         // Deactivation handled by updatePowerUps (dt-based).
         break;
       case 'teleport': {
@@ -3623,40 +3687,7 @@ export class GameScene extends Phaser.Scene {
             ease: 'Sine.InOut',
           });
         }
-        const fromX = player.x;
-        const fromY = player.y;
-
-        // Teleport RIGHT NEXT TO the egg holder (or the loose egg) so it's an offensive
-        // "close the gap" move — not a random escape. Land just outside tag range on the
-        // side the teleporter is coming from, snapped clear of any obstacle.
-        const holder = this.gsPlayers.find((p) => p.hasEgg && p.id !== player.id);
-        const eggPos = useGameStore.getState().eggPosition;
-        let target: { x: number; y: number };
-        if (holder) {
-          const ang = Math.atan2(fromY - holder.y, fromX - holder.x);
-          const gap = 64; // ~1 step outside the ~55px tag range → "very near", not on top
-          target = this.nearestFreePoint(holder.x + Math.cos(ang) * gap, holder.y + Math.sin(ang) * gap, this.gsObjects);
-        } else if (eggPos) {
-          target = this.nearestFreePoint(eggPos.x, eggPos.y, this.gsObjects);
-        } else {
-          target = findSafeSpawnPosition(this.mapWidth, this.mapHeight, this.gsObjects);
-        }
-        const rx = target.x;
-        const ry = target.y;
-
-        // The teleport jump runs on the scene clock; the active flag itself is
-        // cleared by updatePowerUps (dt-based) shortly after, like every other type.
-        this.time.delayedCall(500, () => {
-          this.spawnPulse(fromX, fromY, 0xa78bfa, 20, 86, 0.5, 240);
-          this.spawnSparkBurst(fromX, fromY, 0xa78bfa, 12, 90, 280);
-
-          player.x = rx;
-          player.y = ry;
-          store.updatePlayer(player.id, { x: rx, y: ry });
-
-          this.spawnPulse(player.x, player.y, 0xa78bfa, 18, 80, 0.5, 260);
-          this.spawnSparkBurst(player.x, player.y, 0xa78bfa, 12, 92, 280);
-        });
+        this.leap(player, 355);
         break;
       }
       case 'shield':
@@ -3704,7 +3735,7 @@ export class GameScene extends Phaser.Scene {
     const socket = getGameSocket();
     const userId = player.id === 'player' ? this.localUserId : player.userId;
     if (!socket || !userId) return;
-    socket.emit('power-used', { roomCode: this.roomCode, userId, type, x: Math.round(player.x), y: Math.round(player.y) });
+    socket.emit('power-used', { roomCode: this.roomCode, userId, type, angle: this.aim(player), x: Math.round(player.x), y: Math.round(player.y) });
   }
 
   /**
@@ -3725,17 +3756,17 @@ export class GameScene extends Phaser.Scene {
       this.spawnPowerLabel(src, src.character.powerUp.name.toUpperCase(), '#dbeafe');
       if (payload.type === 'speed-boost' || payload.type === 'shield' || payload.type === 'teleport') {
         this.attachPowerAura(src.id, color, payload.type === 'shield' ? 36 : 28);
-        const ms = payload.type === 'teleport' ? 650 : src.character.powerUp.duration;
+        const ms = src.character.powerUp.duration;
         this.time.delayedCall(ms, () => this.removePowerAura(src.id));
       }
     }
     if (payload.type !== 'earthquake') return;
-    this.quickBlast(x, y, src?.id ?? null);
+    this.quickBlast(x, y, src?.id ?? null, payload.angle ?? 0);
   }
 
   /**
-   * Quick Blast (Mort's power; "earthquake" on the wire). A shockwave from (x, y): every
-   * dino in range is knocked back and stunned for a moment, and the screen shakes for
+   * Quick Blast (Mort's power; "earthquake" on the wire). A directional shockwave
+   * knocks back and slows dinos in the cone, and the screen shakes for
    * anyone close enough to feel it. It used to be a long faint shake and a 3-second
    * slow, which didn't read as anything happening.
    *
@@ -3743,10 +3774,12 @@ export class GameScene extends Phaser.Scene {
    * if it steers them); everyone else's own client does the same for theirs, since every
    * client runs this for every blast (locally for its own, via power-used for others').
    */
-  private quickBlast(x: number, y: number, sourceId: string | null) {
-    this.spawnPulse(x, y, 0xffffff, 18, BLAST_RADIUS * 0.75, 0.55, 260);
-    this.spawnPulse(x, y, 0xf97316, 30, BLAST_RADIUS, 0.6, 380);
-    this.spawnSparkBurst(x, y, 0xf97316, 28, BLAST_RADIUS * 0.8, 420);
+  private quickBlast(x: number, y: number, sourceId: string | null, angle: number) {
+    const half = Math.PI / 3;
+    const wave = this.add.graphics({ x, y }).setDepth(y+200).setScale(0.25);
+    wave.fillStyle(0xffc93c,0.35).lineStyle(6,0xf97316).beginPath().moveTo(0,0)
+      .arc(0,0,BLAST_RADIUS,angle-half,angle+half).closePath().fillPath().strokePath();
+    this.tweens.add({ targets: wave, scale: 1, alpha: 0, duration: 350, onComplete: () => wave.destroy() });
     const store = useGameStore.getState();
     const now = Date.now();
     const me = this.gsPlayers.find((p) => p.id === 'player');
@@ -3758,12 +3791,12 @@ export class GameScene extends Phaser.Scene {
       const dx = p.x - x;
       const dy = p.y - y;
       const d = Math.hypot(dx, dy);
-      if (d >= BLAST_RADIUS) continue;
+      if (d >= BLAST_RADIUS || p.isInvincible || this.plains.active(p) === 'shell') continue;
+      if (dx*Math.cos(angle) + dy*Math.sin(angle) < d*Math.cos(half)) continue;
       // Straight away from the blast, harder up close; a dino standing on the centre
       // goes a random way.
       const ang = d > 1 ? Math.atan2(dy, dx) : Math.random() * Math.PI * 2;
-      const power = BLAST_PUSH * (0.55 + 0.45 * (1 - d / BLAST_RADIUS));
-      this.knock[p.id] = { vx: Math.cos(ang) * power, vy: Math.sin(ang) * power, ms: BLAST_KNOCK_MS };
+      this.knockAway(p, ang, BLAST_PUSH * (0.55 + 0.45 * (1 - d / BLAST_RADIUS)));
       p.slowedUntil = now + BLAST_STUN_MS;
       store.updatePlayer(p.id, { slowedUntil: p.slowedUntil });
       this.spawnSparkBurst(p.x, p.y, 0xf97316, 10, 80, 300);
@@ -3782,6 +3815,11 @@ export class GameScene extends Phaser.Scene {
     } else if (near < 700) {
       this.cameras.main.shake(200, 0.006);
     }
+  }
+
+  private knockAway(p: Player, angle: number, strength: number) {
+    const power = strength * (p.character.spriteId === 'mort' ? 0.5 : 1);
+    this.knock[p.id] = { vx: Math.cos(angle) * power, vy: Math.sin(angle) * power, ms: BLAST_KNOCK_MS };
   }
 
   /** Slide knocked-back dinos along their push, slowing to a stop, without going through walls. */
