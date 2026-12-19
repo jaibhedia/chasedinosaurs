@@ -298,7 +298,7 @@ export class SummerPlains {
     this.gates.forEach(({ sprite, label, aura, glow }, i) => {
       sprite.setTint(remaining ? 0x716b80 : 0xffffff);
       sprite
-        .setFrame(remaining ? 0 : Math.floor(t / 95) % 8)
+        .setFrame(remaining ? 0 : Math.floor(t / 105) % 16)
         .setY(this.portals[i].y + Math.round(4 * Math.sin(t / 410)));
       label.setText(remaining ? `${remaining}s` : i ? '← West gate' : 'East gate →');
       aura.clear();
@@ -308,7 +308,7 @@ export class SummerPlains {
       // Wisps drifting off the fracture.
       for (let n = 0; n < 16; n++) {
         const rise = (tick + 13 * n) % 59;
-        const x = Math.round(Math.sin(n * 7.15) * (n % 2 ? 8 : 23) + 2 * Math.sin(n + tick / 8)) * 2;
+        const x = (n%2 ? -1 : 1) * Math.round(21 + 5 * Math.sin(n + tick / 8)) * 2;
         const y = 12 - rise * 2;
         aura.fillStyle(n % 3 ? 0xfff4ba : 0xffb638, Math.sin((Math.PI * rise) / 59));
         aura.fillRect(x, y, 2, 2);
