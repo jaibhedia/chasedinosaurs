@@ -37,10 +37,11 @@ export function preloadPlains(scene: Phaser.Scene) {
       frameWidth: 64,
       frameHeight: 64,
     });
-  scene.load.spritesheet('plains-portal', `${import.meta.env.BASE_URL}assets/plains/portal.png`, {
-    frameWidth: 48,
-    frameHeight: 64,
-  });
+  for (const key of ['portal', 'fjord-portal'])
+    scene.load.spritesheet(`plains-${key}`, `${import.meta.env.BASE_URL}assets/plains/${key}.png`, {
+      frameWidth: 48,
+      frameHeight: 64,
+    });
   scene.load.spritesheet('plains-mud', `${import.meta.env.BASE_URL}assets/plains/mud.png`, mudFrame);
   for (const id of assets) scene.load.image(`plains-${id}`, `${import.meta.env.BASE_URL}assets/plains/${id}.png`);
 }
@@ -131,8 +132,9 @@ export class SummerPlains {
     this.schedule = plan.schedule;
     this.portals = landmarks(w, h).portals;
     for (const p of this.portals) scene.add.ellipse(p.x, p.y + 21, 60, 12, 0x472d15, 0.35).setDepth(-4);
+    const portalTexture = opts.fjord ? 'plains-fjord-portal' : 'plains-portal';
     this.gates = this.portals.map((p) => ({
-      sprite: scene.add.image(p.x, p.y, 'plains-portal').setOrigin(0.5, 0.92).setScale(2).setDepth(-3),
+      sprite: scene.add.image(p.x, p.y, portalTexture).setOrigin(0.5, 0.92).setScale(2).setDepth(-3),
       glow: scene.add
         .image(p.x, p.y - 48, 'plains-glow')
         .setScale(2)
