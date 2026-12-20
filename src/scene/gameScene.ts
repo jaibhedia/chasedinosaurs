@@ -860,7 +860,7 @@ export class GameScene extends Phaser.Scene {
         this.plains.update(elapsed, local,
           this.gsPlayers.filter(p => p === local || (p.isBot && this.agentAuthority)), this.gsPlayers);
         this.tryQueuedPower();
-        this.advanceMirage();
+        this.advanceMirage(holding);
         this.updateMovement(dt);
         this.updateBots(dt);
         this.applyKnockbacks(dt);
@@ -2241,6 +2241,7 @@ export class GameScene extends Phaser.Scene {
         // React on every 30Hz packet (the choppiness/lag the non-host client suffered).
         const gp = this.gsPlayers.find((p) => p.id === id);
         if (gp) {
+          if (payload.decoys && this.mirage?.owner === gp) this.syncMirage(payload.decoys);
           // A big jump is a teleport: snap the sprite rather than slide it across the map.
           if (Math.hypot(payload.x - gp.x, payload.y - gp.y) > 250) this.playerSprites[id]?.setPosition(payload.x, payload.y);
           gp.x = payload.x;
@@ -2317,6 +2318,7 @@ export class GameScene extends Phaser.Scene {
           if (typeof a.left === 'boolean') this.facingLeft[a.id] = a.left;
           const gp = this.gsPlayers.find((p) => p.id === a.id);
           if (gp) { gp.x = a.x; gp.y = a.y; }
+          if (gp && a.decoys && this.mirage?.owner === gp) this.syncMirage(a.decoys);
           this.applyRemoteFlags(a.id, gp, a.isInvincible);
         }
       };
@@ -2392,6 +2394,7 @@ export class GameScene extends Phaser.Scene {
           agents: bots.map((b) => ({
             id: b.id,
             uid: b.userId,
+            decoys: this.mirage?.owner === b ? this.mirage.positions() : undefined,
             x: Math.round(b.x),
             y: Math.round(b.y),
             hasEgg: !!b.hasEgg,
@@ -2430,7 +2433,8 @@ export class GameScene extends Phaser.Scene {
           prev.hasEgg !== hasEgg || prev.isInvincible !== isInvincible;
         const keepalive = !prev || now - prev.t >= 1000;
 
-        if (moving || changed || keepalive) {
+        const decoys = this.mirage?.owner === me ? this.mirage.positions() : undefined;
+        if (moving || changed || keepalive || decoys) {
           this.lastSent = { x, y, vx, vy, hasEgg, isInvincible, t: now };
           // Sent only while connected (so nothing queues up across a disconnect), but
           // not volatile. A volatile emit is dropped whenever the transport is still busy
@@ -2441,6 +2445,7 @@ export class GameScene extends Phaser.Scene {
           if (socket.connected) socket.emit('player-input', {
             roomCode: this.roomCode,
             userId: this.localUserId,
+            decoys,
             x,
             y,
             // Velocity (px/s) lets remote clients dead-reckon between packets.
@@ -3730,7 +3735,12 @@ export class GameScene extends Phaser.Scene {
     this.lastRoleAt = 0;
   }
 
-  private advanceMirage() {
+  private syncMirage(positions: number[][]) {
+    const illusion = this.mirage;
+    if (illusion) illusion.sync(positions, this.mirageClock() - illusion.split.started);
+  }
+
+  private advanceMirage(holder?: Player) {
     const illusion = this.mirage;
     if (!illusion) return;
     const {owner, split} = illusion;
@@ -3748,9 +3758,10 @@ export class GameScene extends Phaser.Scene {
       this.lastRoleAt = 0;
       return;
     }
-    const mine = owner.id === 'player' || (owner.isBot && this.agentAuthority);
-    illusion.advance(age, mine && !this.plains.stunned(owner),
-      (x,y) => !!this.getCollidingObject(x,y,PLAYER_SIZE));
+    if (this.isOnlineMp && owner.id !== 'player' && !(owner.isBot && this.agentAuthority)) return;
+    const target = owner.hasEgg ? null : holder ?? useGameStore.getState().eggPosition;
+    illusion.advance(age, !this.plains.stunned(owner),
+      (x,y) => !!this.getCollidingObject(x,y,PLAYER_SIZE), target);
   }
 
   private activatePowerUp(player: Player) {

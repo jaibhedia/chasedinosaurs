@@ -10,6 +10,7 @@ everyone else hunts them. Whoever is holding it when the timer hits zero wins.
   Super Speed, directional Quick Blast, Invincibility Shield, Blink or Mirage.
   Mira splits into three for four seconds. Steer the one marked YOU. All three
   show the egg while you hold it, but only the real Mira can give it up.
+  The decoys scatter when you have the egg and chase the carrier or loose egg otherwise.
 - Run over a pickup (cyan cross on the map). Use the item with E, controller X or its
   touch button. Space, controller A or the bolt triggers your dino's own power.
   The single-use Dash carries you up to ten tiles in your aimed direction, stopping at obstacles.

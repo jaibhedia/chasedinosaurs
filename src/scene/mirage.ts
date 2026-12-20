@@ -12,6 +12,8 @@ export class Mirage {
   readonly copies: Runner[];
   private guesses = new Map<string, Player>();
   private tick = 0;
+  private chasing = false;
+  private flank = 0;
   private state: number;
   private random() {
     this.state = (Math.imul(this.state, 1664525) + 1013904223) >>> 0;
@@ -42,9 +44,23 @@ export class Mirage {
     return player === this.owner ? this.guesses.get(bot.id) ?? player : player;
   }
 
-  // Fixed steps give all clients identical paths despite different frame
-  // rates and packet arrival times. Only the controlling client moves Mira.
-  advance(age: number, controlsOwner: boolean, blocked: (x: number, y: number) => boolean) {
+  // A moving carrier is seen at slightly different times on each client.
+  // Relay the caster's paths alongside their movement to keep bots and peers in sync.
+  positions() {
+    return this.copies.map(({body, vx, vy}) => [body.x, body.y, vx, vy].map(Math.round));
+  }
+
+  sync(positions: number[][], age: number) {
+    if (!Array.isArray(positions) || positions.length !== 2 ||
+        !positions.every(p => Array.isArray(p) && p.length === 4 && p.every(Number.isFinite))) return;
+    this.copies.forEach((copy, i) => {
+      [copy.body.x, copy.body.y, copy.vx, copy.vy] = positions[i];
+      copy.angle = Math.atan2(copy.vy, copy.vx);
+    });
+    this.tick = Math.floor(age / STEP);
+  }
+
+  advance(age: number, controlsOwner: boolean, blocked: (x: number, y: number) => boolean, target?: Point | null) {
     while ((this.tick + 1) * STEP <= Math.min(age, this.owner.character.powerUp.duration)) {
       const ms = ++this.tick * STEP;
       if (ms <= BURST && controlsOwner) {
@@ -52,10 +68,30 @@ export class Mirage {
         const y = this.owner.y + Math.sin(this.split.angle) * 8;
         if (!blocked(x,y)) { this.owner.x = x; this.owner.y = y; }
       }
-      for (const copy of this.copies) {
-        if (ms % 620 === 0) copy.angle += (this.random() - 0.5) * 1.65;
-        const speed = ms <= BURST ? 800 : this.owner.character.speed * 108;
+      if (target && !this.chasing) {
+        this.flank = Math.atan2(target.y - this.owner.y, target.x - this.owner.x) + Math.PI / 2;
+      }
+      for (const [i, copy] of this.copies.entries()) {
+        const side = i === 0 ? -1 : 1;
+        let speed = ms <= BURST ? 800 : this.owner.character.speed * 108;
+        if (target) {
+          // Stay within tag range without stacking both sprites on the carrier.
+          const x = target.x + side * 32 * Math.cos(this.flank);
+          const y = target.y + side * 32 * Math.sin(this.flank);
+          const aim = blocked(x, y) ? target : { x, y };
+          const dx = aim.x - copy.body.x, dy = aim.y - copy.body.y;
+          const distance = Math.hypot(dx, dy);
+          // Fan out toward the carrier, then close in without overshooting.
+          const spread = ms <= BURST ? 0.65 : 0.16;
+          copy.angle = Math.atan2(dy, dx) + side * spread * Math.min(1, distance / 120);
+          speed = Math.min(speed, distance * 1000 / STEP);
+        } else if (this.chasing) {
+          copy.angle = this.split.angle + side * (1.75 + this.random() * 0.7);
+        } else if (ms % 620 === 0) copy.angle += (this.random() - 0.5) * 1.65;
+        const heading = copy.angle;
         for (let attempt = 0; attempt < 8; attempt++) {
+          // Try both sides of a blocked line before turning back.
+          copy.angle = heading + side * (attempt % 2 ? 1 : -1) * Math.ceil(attempt / 2) * Math.PI / 4;
           copy.vx = Math.cos(copy.angle) * speed;
           copy.vy = Math.sin(copy.angle) * speed;
           const x = copy.body.x + copy.vx * STEP / 1000;
@@ -65,9 +101,10 @@ export class Mirage {
             copy.body.y = y;
             break;
           }
-          copy.angle += Math.PI / 4;
+          copy.vx = copy.vy = 0;
         }
       }
+      this.chasing = !!target;
     }
   }
 
