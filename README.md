@@ -6,8 +6,10 @@ everyone else hunts them. Whoever is holding it when the timer hits zero wins.
 - **Solo** against three bots on Easy, Normal or Hard. Works offline.
 - **Multiplayer** with up to four players over room codes or public rooms. Bots fill the
   empty seats. Proximity voice chat.
-- Four dinos, each with a passive and a power that unlocks five seconds after GO:
-  Super Speed, directional Quick Blast, Invincibility Shield or Blink.
+- Five dinos, each with a passive and a power that unlocks five seconds after GO:
+  Super Speed, directional Quick Blast, Invincibility Shield, Blink or Mirage.
+  Mira splits into three for four seconds. Steer the one marked YOU. All three
+  show the egg while you hold it, but only the real Mira can give it up.
 - Run over a pickup (cyan cross on the map). Use the item with E, controller X or its
   touch button. Space, controller A or the bolt triggers your dino's own power.
   The single-use Dash carries you up to ten tiles in your aimed direction, stopping at obstacles.

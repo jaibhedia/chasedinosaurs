@@ -7,7 +7,7 @@ export type Difficulty = 'easy' | 'normal' | 'hard';
 /** Which side of a phone screen the joystick sits on; the power button takes the other. */
 export type StickSide = 'left' | 'right';
 export type GamePhase = 'countdown' | 'playing' | 'ended';
-export type PowerUpType = 'speed-boost' | 'earthquake' | 'shield' | 'teleport';
+export type PowerUpType = 'speed-boost' | 'earthquake' | 'shield' | 'teleport' | 'mirage';
 
 export interface PowerUp {
   name: string;
@@ -17,7 +17,7 @@ export interface PowerUp {
   type: PowerUpType;
 }
 
-export type CharacterSpriteId = 'doux' | 'mort' | 'tard' | 'vita';
+export type CharacterSpriteId = 'doux' | 'mort' | 'tard' | 'vita' | 'mira';
 
 export interface Character {
   id: string;

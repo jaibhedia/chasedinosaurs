@@ -431,7 +431,7 @@ export class SummerPlains {
     this.surge = event?.name === 'Power surge' && event.age >= 0;
     const shower = this.schedule.find((e) => e.name === 'Meteor shower');
     if (shower) this.meteors(t - shower.start, controlled);
-    for (const p of players) this.trail(p, t);
+    for (const p of players) if (p.character.spriteId !== 'mira') this.trail(p, t);
     const wet = !!me && this.wading(me.x, me.y);
     if (me && wet && !this.inWater) this.opts.label(me, 'WADING · SLOW', '#baf6ec');
     this.inWater = wet;

@@ -3,6 +3,7 @@ import { useGameStore, Player, GameObject, AgentIntent, MinimapDot, ScoreRow } f
 import { characters } from '@/data/characters';
 import { SummerPlains, preloadPlains, terrain } from './summerPlains';
 import { drawItemEffect } from './itemEffects';
+import { Mirage, type Split } from './mirage';
 import { Clearing, creekX } from './clearing';
 import { paintValley } from './landscape';
 import { ONLINE_SIZE, landmarks, pickupLanes, items } from '../../server/src/plains';
@@ -18,7 +19,7 @@ import { matchPoints } from '@/lib/scoring';
 import { rosterName } from '@/lib/playerName';
 
 const SPRITE_SCALE = 4;
-const DINO_SHEETS = ['doux', 'mort', 'tard', 'vita'].flatMap(id => [id, `${id}_powered`]);
+const DINO_SHEETS = characters.flatMap(({spriteId}) => [spriteId, `${spriteId}_powered`]);
 /** At most one bot line this often, and each bot at most once per BOT_VOICE_EACH_MS. */
 const BOT_VOICE_GAP_MS = 3500;
 const BOT_VOICE_EACH_MS = 7000;
@@ -83,6 +84,7 @@ const INFERNO_BG_2_KEY = 'inferno_bg_2';
 const DUNGEON_DETAIL_TILE_KEY = 'dungeon_detail_tile';
 const MAX_SIM_DELTA = 1 / 30;
 const POWER_COLOR: Record<string, number> = {
+  mirage: 0xff8add,
   'speed-boost': 0x38bdf8,
   earthquake: 0xf97316,
   shield: 0x22c55e,
@@ -283,6 +285,7 @@ export class GameScene extends Phaser.Scene {
   private camLeadX = 0;
   private camLeadY = 0;
   private remoteFormUntil = new Map<string, number>();
+  private mirage?: Mirage;
   /** Bot movement: detect stuck and recover. */
   private botStuckAccum: Record<string, { x: number; y: number; t: number }> = {};
   /** Solo difficulty; online fill-bots always play 'easy'. */
@@ -452,6 +455,7 @@ export class GameScene extends Phaser.Scene {
     this.knock = {};
     this.dash = undefined;
     this.remoteFormUntil.clear();
+    this.mirage = undefined;
     this.shieldWithEgg = {};
     this.tagBackBlock = null;
     this.lastTagTime = 0;
@@ -635,10 +639,12 @@ export class GameScene extends Phaser.Scene {
           const freeChars = characters
             .filter((c) => !usedCharNums.has(Number(c.id.split('-')[1])))
             .sort((a, b) => a.id.localeCompare(b.id));
+          // Four seats, five dinos: rotate the unused pick across matches.
+          const first = (this.serverStartTime ?? 0) % freeChars.length;
           for (let i = 0; i < fillCount && i < freeChars.length; i++) {
             const bp = spawnAt(angleAt(ordered.length + i));
             players.push({
-              id: `bot-${i}`, x: bp.x, y: bp.y, character: freeChars[i],
+              id: `bot-${i}`, x: bp.x, y: bp.y, character: freeChars[(first + i) % freeChars.length],
               isBot: true, hasEgg: false, eggHoldCount: 0, userId: `agent_${i}`,
               powerUpReady: false, powerUpActive: false, powerUpCooldown: 0, isInvincible: false, speedBoostActive: false
             });
@@ -854,10 +860,17 @@ export class GameScene extends Phaser.Scene {
         this.plains.update(elapsed, local,
           this.gsPlayers.filter(p => p === local || (p.isBot && this.agentAuthority)), this.gsPlayers);
         this.tryQueuedPower();
+        this.advanceMirage();
         this.updateMovement(dt);
         this.updateBots(dt);
         this.applyKnockbacks(dt);
         this.updateTagging();
+        for (const copy of this.mirage?.copies ?? []) {
+          const held = this.mirage!.owner.hasEgg;
+          if (copy.body.hasEgg === held) continue;
+          copy.body.hasEgg = held;
+          this.rebuildPlayerSprite(copy.body);
+        }
         // Real elapsed time (capped), not the sim step: the sim step is clamped to 1/30s,
         // so on a phone below 30fps cooldowns ran slower than the match clock and the
         // button's ring, and the power "wasn't ready" when it looked ready.
@@ -870,7 +883,8 @@ export class GameScene extends Phaser.Scene {
       audioManager.stopRunning(); // paused — silence footsteps
     }
 
-    this.gsPlayers.forEach(p => {
+    const visible = this.mirage ? [...this.gsPlayers, ...this.mirage.copies.map(c => c.body)] : this.gsPlayers;
+    visible.forEach(p => {
       const sprite = this.playerSprites[p.id];
       if (!sprite) return;
       let tx = p.x;
@@ -899,7 +913,9 @@ export class GameScene extends Phaser.Scene {
       if (!spr) return;
 
       const moving = Math.abs(dx) > 0.3 || Math.abs(dy) > 0.3;
-      drawItemEffect(sprite, this.plains.active(p), moving && !frozen, this.time.now, dx, dy);
+      const copy = this.mirage?.copies.find(c => c.body === p);
+      const source = copy ? this.mirage!.owner : p;
+      drawItemEffect(sprite, this.plains.active(source), moving && !frozen, this.time.now, dx, dy);
       const stun = this.plains.stunRemaining(p);
       spr.setAngle(stun>0 ? 12 : stun>-180 ? 9*Math.sin(stun/14) : 0);
       const stars=sprite.getByName('stun') as Phaser.GameObjects.Graphics;
@@ -925,13 +941,15 @@ export class GameScene extends Phaser.Scene {
         }
       }
       const base = this.getSpriteId(p);
-      const powered = p.powerUpActive || p.isInvincible || (this.remoteFormUntil.get(p.id) ?? 0) > this.time.now;
+      const powered = base === 'mira' ? this.mirage?.owner === source :
+        p.powerUpActive || p.isInvincible || (this.remoteFormUntil.get(p.id) ?? 0) > this.time.now;
       const sid = powered ? `${base}_powered` : base;
 
       // Humans face where they're heading: the local player's input velocity, a peer's
       // reported one. Bots set their facing as they steer (moveTowards) or from the
       // steering client's agent-state.
-      if (!p.isBot) {
+      if (copy) this.faceToward(p.id, copy.vx / 400);
+      else if (!p.isBot) {
         const v = p.id === 'player' ? this.playerVelocity['player'] : this.remoteNet[p.id];
         const sp = v ? Math.hypot(v.vx, v.vy) : 0;
         if (v && sp > 20) this.faceToward(p.id, v.vx / sp);
@@ -1026,7 +1044,8 @@ export class GameScene extends Phaser.Scene {
     const nowT = Date.now();
     for (const p of this.gsPlayers) {
       if (!p.isBot) continue;
-      const fresh = !!(p.taunt && p.tauntAt && nowT - p.tauntAt < TAUNT_TTL_MS);
+      // A speech bubble over just the caster would expose the real Mira.
+      const fresh = this.mirage?.owner !== p && !!(p.taunt && p.tauntAt && nowT - p.tauntAt < TAUNT_TTL_MS);
       let bubble = this.tauntBubbles[p.id];
       if (!fresh) { bubble?.setVisible(false); continue; }
       if (!bubble) {
@@ -2180,6 +2199,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     const syncedIds = new Set(synced.map((p) => p.id));
+    for (const c of this.mirage?.copies ?? []) syncedIds.add(c.body.id);
     Object.keys(this.playerSprites).forEach((id) => {
       if (!syncedIds.has(id)) {
         this.playerSprites[id].destroy();
@@ -2609,6 +2629,7 @@ export class GameScene extends Phaser.Scene {
   private updateMovement(dt: number) {
     const human = this.gsPlayers.find(p => p.id === 'player');
     if (!human || this.spectating) return;
+    if (this.mirage?.owner === human && this.mirage.bursting) return;
     if(this.plains.stunned(human) || this.dash){
       if (this.plains.stunned(human)) this.dash = undefined;
       else this.advanceDash(human);
@@ -2817,7 +2838,8 @@ export class GameScene extends Phaser.Scene {
     const personaColor: Record<string, string> = {
       aggressive: '#f87171', sneaky: '#a78bfa', cocky: '#fb923c', cautious: '#5fcde4',
     };
-    const dots: MinimapDot[] = this.visiblePlayers().map((p) => ({
+    const bodies = [...this.visiblePlayers(), ...(this.mirage?.copies.map(c => c.body) ?? [])];
+    const dots: MinimapDot[] = bodies.map((p) => ({
       x: p.x,
       y: p.y,
       // Egg carrier = gold; you = green; agents = persona-tinted; other humans = white.
@@ -2843,16 +2865,17 @@ export class GameScene extends Phaser.Scene {
     const speedRamp = ramp(tuning.speed, progress);
     const lead = ramp(tuning.lead, progress);
     const now = Date.now();
-    const holder = this.gsPlayers.find((p) => p.hasEgg) ?? null;
+    const carrier = this.gsPlayers.find((p) => p.hasEgg) ?? null;
     const eggPos = useGameStore.getState().eggPosition;
 
     // Re-read the situation at the difficulty's reaction speed.
     if (now - this.lastRoleAt >= tuning.reactionMs) {
       this.lastRoleAt = now;
+      const holder = carrier && this.perceived(bots[0], carrier);
       const roles = assignRoles(
         {
           bots: bots.map((b) => ({ id: b.id, x: b.x, y: b.y })),
-          holder: holder ? { id: holder.id, x: holder.x, y: holder.y, isBot: holder.isBot } : null,
+          holder: holder && carrier ? { id: carrier.id, x: holder.x, y: holder.y, isBot: holder.isBot } : null,
           egg: holder ? null : eggPos,
         },
         tuning.teamwork,
@@ -2876,6 +2899,8 @@ export class GameScene extends Phaser.Scene {
 
     for (const bot of bots) {
       if(this.plains.stunned(bot))continue;
+      if (this.mirage?.owner === bot && this.mirage.bursting) continue;
+      const holder = carrier && this.perceived(bot, carrier);
       const mind = this.mindOf(bot);
       const speedMul = bot.speedBoostActive ? SPEED_BOOST_MULT : 1.0;
       const slowMul = bot.slowedUntil && bot.slowedUntil > now ? 0.3 : 1.0;
@@ -2948,6 +2973,10 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  private perceived(bot: Player, p: Player) {
+    return this.mirage?.perceive(bot, p) ?? p;
+  }
+
   private mindOf(bot: Player): { role: Role; aim: { x: number; y: number } | null; aimAt: number } {
     let mind = this.botMind[bot.id];
     if (!mind) {
@@ -2959,7 +2988,7 @@ export class GameScene extends Phaser.Scene {
 
   /** Holding the egg always means run: away from the nearest threat, harder the closer it is. */
   private fleeFrom(bot: Player, speed: number) {
-    const threats = this.gsPlayers.filter((p) => p.id !== bot.id && !p.isInvincible);
+    const threats = this.gsPlayers.filter((p) => p.id !== bot.id && !p.isInvincible).map(p => this.perceived(bot,p));
     if (threats.length === 0) { this.wander(bot, speed); return; }
     let nearest = threats[0];
     let minD = Math.hypot(bot.x - nearest.x, bot.y - nearest.y);
@@ -2998,7 +3027,7 @@ export class GameScene extends Phaser.Scene {
         let ex = 0, ey = 0;
         if (sp > 40) { ex = v.vx / sp; ey = v.vy / sp; }
         else {
-          const others = this.gsPlayers.filter((p) => p.id !== holder.id && p.id !== bot.id);
+          const others = this.gsPlayers.map(p => this.perceived(bot,p)).filter((p) => p.id !== holder.id && p.id !== bot.id);
           let near: Player | null = null;
           let nd = Infinity;
           for (const o of others) {
@@ -3018,7 +3047,8 @@ export class GameScene extends Phaser.Scene {
         // Body-block: stand between the egg and whoever else is closest to it.
         let near: Player | null = null;
         let nd = Infinity;
-        for (const o of this.gsPlayers) {
+        for (const other of this.gsPlayers) {
+          const o = this.perceived(bot, other);
           if (o.id === bot.id) continue;
           const od = Math.hypot(o.x - egg.x, o.y - egg.y);
           if (od < nd) { nd = od; near = o; }
@@ -3042,11 +3072,13 @@ export class GameScene extends Phaser.Scene {
     const type = bot.character.powerUp.type;
     if (bot.hasEgg) {
       let threat = Infinity;
-      for (const p of this.gsPlayers) {
+      for (const other of this.gsPlayers) {
+        const p = this.perceived(bot, other);
         if (p.id === bot.id || p.isInvincible) continue;
         threat = Math.min(threat, Math.hypot(p.x - bot.x, p.y - bot.y));
       }
       const use =
+        (type === 'mirage' && threat < 350) ||
         (type === 'shield' && threat < 90) ||
         (type === 'earthquake' && threat < 200) ||
         (type === 'speed-boost' && threat < 170) ||
@@ -3057,6 +3089,7 @@ export class GameScene extends Phaser.Scene {
     if (!holder || holder.isInvincible) return;
     const d = Math.hypot(holder.x - bot.x, holder.y - bot.y);
     const use =
+      (type === 'mirage' && d < 400) ||
       (type === 'speed-boost' && d < 280 && d > 60) ||
       (type === 'earthquake' && d < 220) ||
       (type === 'teleport' && d > 450);
@@ -3066,6 +3099,8 @@ export class GameScene extends Phaser.Scene {
 
   /** Velocity in px/s for anyone: input for you, network for remote players, observed for bots. */
   private velocityOf(p: Player): { vx: number; vy: number } {
+    const copy = this.mirage?.copies.find(c => c.body === p);
+    if (copy) return copy;
     if (p.id === 'player') return this.playerVelocity['player'] ?? { vx: 0, vy: 0 };
     const net = p.isBot && this.agentAuthority ? undefined : this.remoteNet[p.id];
     if (net) return { vx: net.vx, vy: net.vy };
@@ -3682,6 +3717,42 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  private mirageClock() {
+    return this.isOnlineMp ? Date.now() + getServerOffset() : Date.now() - this.clockStart;
+  }
+
+  private startMirage(owner: Player, split: Split) {
+    if (owner.character.powerUp.type !== 'mirage' || this.mirage) return;
+    const bots = this.gsPlayers.filter(p => p.isBot);
+    this.mirage = new Mirage(owner, split, bots);
+    for (const copy of this.mirage.copies) this.createPlayerSprite(copy.body);
+    for (const bot of bots) this.mindOf(bot).aim = null;
+    this.lastRoleAt = 0;
+  }
+
+  private advanceMirage() {
+    const illusion = this.mirage;
+    if (!illusion) return;
+    const {owner, split} = illusion;
+    const age = this.mirageClock() - split.started;
+    if (age >= owner.character.powerUp.duration || !this.gsPlayers.includes(owner)) {
+      for (const {body} of illusion.copies) {
+        this.spawnSparkBurst(body.x, body.y, POWER_COLOR.mirage, 12, 65, 230);
+        this.playerSprites[body.id]?.destroy();
+        delete this.playerSprites[body.id];
+        delete this.spriteTinted[body.id];
+        delete this.facingLeft[body.id];
+      }
+      this.mirage = undefined;
+      for (const mind of Object.values(this.botMind)) mind.aim = null;
+      this.lastRoleAt = 0;
+      return;
+    }
+    const mine = owner.id === 'player' || (owner.isBot && this.agentAuthority);
+    illusion.advance(age, mine && !this.plains.stunned(owner),
+      (x,y) => !!this.getCollidingObject(x,y,PLAYER_SIZE));
+  }
+
   private activatePowerUp(player: Player) {
     if (!player.powerUpReady || player.powerUpActive || player.powerUpCooldown) return;
     const pu = player.character.powerUp;
@@ -3701,19 +3772,15 @@ export class GameScene extends Phaser.Scene {
       powerUpCooldownMax: reloadMs,
     });
 
-    const baseColor =
-      pu.type === 'speed-boost'
-        ? 0x38bdf8
-        : pu.type === 'earthquake'
-        ? 0xf97316
-        : pu.type === 'shield'
-        ? 0x22c55e
-        : pu.type === 'teleport'
-        ? 0xa78bfa
-        : 0xffffff;
+    const baseColor = POWER_COLOR[pu.type];
     audioManager.play('power-use');
     if (player.id === 'player') buzz('light');
-    this.broadcastPower(player, pu.type);
+    const split = pu.type === 'mirage' ? {
+      x: Math.round(player.x), y: Math.round(player.y), angle: this.aim(player),
+      seed: Math.floor(Math.random()*4294967296), started: this.mirageClock(),
+    } : undefined;
+    if (split) this.startMirage(player, split);
+    this.broadcastPower(player, pu.type, split);
     this.spawnPulse(player.x, player.y, baseColor, 24, 76, 0.5, 260);
     this.spawnSparkBurst(player.x, player.y, baseColor, 8, 72, 260);
     this.spawnPowerLabel(player, pu.name.toUpperCase(), '#dbeafe');
@@ -3767,14 +3834,14 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Online: tell the room we (or a bot we steer) just used a power. */
-  private broadcastPower(player: Player, type: string) {
+  private broadcastPower(player: Player, type: string, split?: Split) {
     if (!this.isOnlineMp || !this.roomCode) return;
     const mine = player.id === 'player' || (player.isBot && this.agentAuthority);
     if (!mine) return;
     const socket = getGameSocket();
     const userId = player.id === 'player' ? this.localUserId : player.userId;
     if (!socket || !userId) return;
-    socket.emit('power-used', { roomCode: this.roomCode, userId, type, angle: this.aim(player), x: Math.round(player.x), y: Math.round(player.y) });
+    socket.emit('power-used', { roomCode: this.roomCode, userId, type, angle: this.aim(player), x: Math.round(player.x), y: Math.round(player.y), ...split });
   }
 
   /**
@@ -3792,6 +3859,7 @@ export class GameScene extends Phaser.Scene {
     this.spawnPulse(x, y, color, 24, 76, 0.5, 260);
     this.spawnSparkBurst(x, y, color, 8, 72, 260);
     if (src) {
+      if (payload.type === 'mirage') this.startMirage(src, payload);
       this.spawnPowerLabel(src, src.character.powerUp.name.toUpperCase(), '#dbeafe');
       this.remoteFormUntil.set(src.id, this.time.now + src.character.powerUp.duration);
     }

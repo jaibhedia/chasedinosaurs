@@ -61,4 +61,19 @@ export const characters: Character[] = [
       type: 'teleport'
     }
   },
+  {
+    id: 'char-5',
+    name: 'Mira',
+    speed: 4,
+    passive: 'No footprints',
+    color: '#E99AC8',
+    spriteId: 'mira',
+    powerUp: {
+      name: 'Mirage',
+      description: 'Split into three for 4s. Steer one while two decoys flee with matching eggs.',
+      duration: 4000,
+      cooldown: 14000,
+      type: 'mirage'
+    }
+  },
 ];

@@ -44,7 +44,7 @@ interface LobbyPlayer {
   player_name: string;
   user_id: string;
   is_ready: boolean;
-  /** Numeric character index (1-4) the client derives from the selected character. */
+  /** Numeric character index the client derives from the selected character. */
   character_id: number;
   /** Live connection bookkeeping for reconnect + voice routing. */
   connected: boolean;
@@ -206,19 +206,19 @@ function socketIdFor(room: Room, userId: string): string | null {
   return p ? p.socket_id : null;
 }
 
-/** True if `characterId` is already claimed by another player in the room. With 4
- *  characters and 4 max players, every player can hold a distinct one. */
+const CHARACTER_COUNT = 5;
+/** True if `characterId` is already claimed by another player in the room. */
 function characterTaken(room: Room, characterId: unknown, exceptUserId?: string): boolean {
   const cid = Number(characterId);
   return room.players.some((p) => p.user_id !== exceptUserId && Number(p.character_id) === cid);
 }
 
-/** The player's preferred character if free, else the first unclaimed one (1-4). Used to
+/** The player's preferred character if free, else the first unclaimed one. Used to
  *  auto-resolve a duplicate pick at join time so a join never fails on a clash. */
 function resolveCharacter(room: Room, preferred: unknown): number {
-  const pref = Number(preferred) || 1;
+  const pref = Math.trunc(cleanNum(preferred, 1, CHARACTER_COUNT)) || 1;
   if (!characterTaken(room, pref)) return pref;
-  for (let i = 1; i <= 4; i++) if (!characterTaken(room, i)) return i;
+  for (let i = 1; i <= CHARACTER_COUNT; i++) if (!characterTaken(room, i)) return i;
   return pref;
 }
 
@@ -421,7 +421,7 @@ io.on('connection', (socket: Socket<any, any, any, SocketData>) => {
       player_name: cleanName(data.playerName) || 'Host',
       user_id: data.userId,
       is_ready: false,
-      character_id: cleanNum(data.characterId, 1, 4) || 1,
+      character_id: Math.trunc(cleanNum(data.characterId, 1, CHARACTER_COUNT)) || 1,
       connected: true,
       socket_id: socket.id,
     };
@@ -515,7 +515,7 @@ io.on('connection', (socket: Socket<any, any, any, SocketData>) => {
       player_name: cleanName(data.playerName) || 'Player',
       user_id: data.userId,
       is_ready: true, // nothing to ready up for; the timer starts it
-      character_id: cleanNum(data.characterId, 1, 4) || 1,
+      character_id: Math.trunc(cleanNum(data.characterId, 1, CHARACTER_COUNT)) || 1,
       connected: true,
       socket_id: socket.id,
     };
@@ -637,6 +637,7 @@ io.on('connection', (socket: Socket<any, any, any, SocketData>) => {
     if (!uid) return;
     const p = room.players.find((x) => x.user_id === uid);
     if (!p) return;
+    if (!Number.isInteger(characterId) || characterId < 1 || characterId > CHARACTER_COUNT) return;
     if (characterTaken(room, characterId, uid)) {
       socket.emit('character-taken', { characterId: Number(characterId) });
       return;
@@ -778,8 +779,9 @@ io.on('connection', (socket: Socket<any, any, any, SocketData>) => {
     const userId = cleanStr(payload.userId, 64);
     if (userId !== socket.data.userId && !userId.startsWith('agent_')) return;
     const type = cleanStr(payload.type, 16);
-    if (!['speed-boost', 'earthquake', 'shield', 'teleport'].includes(type)) return;
+    if (!['speed-boost', 'earthquake', 'shield', 'teleport', 'mirage'].includes(type)) return;
     socket.to(rc).emit('power-used', { userId, type, angle: cleanNum(payload.angle, -Math.PI, Math.PI),
+      ...(type === 'mirage' ? { seed: cleanNum(payload.seed, 0, 0xffffffff), started: cleanNum(payload.started, Date.now()-500, Date.now()) } : {}),
       x: cleanNum(payload.x, -1e5, 1e5), y: cleanNum(payload.y, -1e5, 1e5) });
   });
 

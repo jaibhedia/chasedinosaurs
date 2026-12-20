@@ -82,7 +82,7 @@ export default function SoloSetup() {
         </div>
 
         {/* Dinos */}
-        <div className="grid grid-cols-4 gap-2 md:gap-5">
+        <div className="grid grid-cols-6 sm:grid-cols-5 gap-2 md:gap-4">
           {characters.map((c, i) => (
             <motion.button
               key={c.id}
@@ -94,7 +94,7 @@ export default function SoloSetup() {
               whileTap={{ scale: 0.96 }}
               onClick={() => start(c)}
               data-testid={`pick-${c.spriteId}`}
-              className="pixel-panel p-2 md:p-5 short:p-2 flex flex-col items-center text-center"
+              className="pixel-panel col-span-2 max-sm:[&:nth-child(4)]:col-start-2 sm:col-span-1 min-w-0 p-2 md:p-3 xl:p-5 short:p-2 flex flex-col items-center text-center"
               style={{ borderColor: c.color }}
             >
               <div
@@ -106,7 +106,8 @@ export default function SoloSetup() {
               <h3 className="text-xs md:text-xl short:text-sm font-black text-white uppercase tracking-wider">{c.name}</h3>
               <div className="mt-1 md:mt-2 w-full bg-[#4d2813] pixel-border px-1 py-1 md:p-2">
                 <p className="pixel-font text-[#ffc93c] text-[7px] md:text-[10px] uppercase flex items-center justify-center gap-1">
-                  <Zap className="w-2.5 h-2.5 md:w-3 md:h-3" /> {c.powerUp.name}
+                  <Zap className="hidden md:block w-3 h-3" />
+                  {c.powerUp.type === 'shield' ? <><span className="lg:hidden">Shield</span><span className="hidden lg:inline">{c.powerUp.name}</span></> : c.powerUp.name}
                 </p>
                 <p className="text-xs md:text-sm text-[#ffc93c]">{c.passive}</p>
                 <p className="hidden md:block short:hidden text-[#f4e7c3]/80 text-sm mt-1 leading-tight">{c.powerUp.description}</p>

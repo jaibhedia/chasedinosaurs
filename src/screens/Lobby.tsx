@@ -520,7 +520,7 @@ export default function Lobby({ quick = false }: { quick?: boolean }) {
           <div className="p-3 md:p-5 pixel-panel">
             <NameField onCommit={rename} className="mb-2 md:mb-3" />
             <h3 className="pixel-font text-sm md:text-lg text-[#f4e7c3] mb-2 md:mb-3">Your dino</h3>
-            <div className="grid grid-cols-4 gap-1.5 md:gap-3">
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 md:gap-2">
               {characters.map((c) => {
                 const cn = charNum(c);
                 const mine = cn === myCharNum;
