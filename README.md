@@ -14,6 +14,9 @@ everyone else hunts them. Whoever is holding it when the timer hits zero wins.
 - Run over a pickup (cyan cross on the map). Use the item with E, controller X or its
   touch button. Space, controller A or the bolt triggers your dino's own power.
   The single-use Dash carries you up to ten tiles in your aimed direction, stopping at obstacles.
+- **Inferno Keep** has two lava rivers and six permanent bridges. Lava slows
+  you to 42% speed. Cross on the temporary stones or use Sky Feather to glide
+  over it. A flashing **!** means a vent is about to erupt and knock you back.
 - **Frostbite Fjord** has two crossing ice tracks. Skate 30% faster, drift through
   corners, or cut across snow for grip. Sky feather gives full grip at ice speed.
   Choose the arena in Solo or when creating a room. Quick Play picks one per room.

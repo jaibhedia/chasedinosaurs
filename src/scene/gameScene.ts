@@ -8,6 +8,8 @@ import { frameReporter } from './performance';
 import { Clearing, creekX } from './clearing';
 import { fjordCoast } from './fjord';
 import { paintFjord } from './paintFjord';
+import { keepCoast } from './inferno';
+import { paintKeep } from './paintKeep';
 import { paintValley } from './landscape';
 import { ONLINE_SIZE, landmarks, pickupLanes, items } from '../../server/src/plains';
 import { audioManager } from '@/utils/audioManager';
@@ -511,7 +513,8 @@ export class GameScene extends Phaser.Scene {
 
     // Fixed dimensions keep both ice circuits and the outer pickups inside the shelf.
     const fjord = this.mapId === 'fjord';
-    const fixed = this.gameMode === 'multiplayer' || fjord;
+    const inferno = this.mapId === 'inferno';
+    const fixed = this.gameMode === 'multiplayer' || fjord || inferno;
     const cols = fixed
       ? MP_MAP_COLS
       : Math.max(170, Math.ceil(this.scale.width / TECH_TILE_SIZE) + 6);
@@ -527,12 +530,20 @@ export class GameScene extends Phaser.Scene {
     // playable perimeter to movement, spawn checks and the minimap.
     this.cameras.main.setBounds(0, 0, this.mapWidth, this.mapHeight);
     this.physics.world.setBounds(0, 0, this.mapWidth, this.mapHeight);
-    this.cameras.main.setBackgroundColor(fjord ? 0x193864 : 0x5e8038);
+    this.cameras.main.setBackgroundColor(inferno ? 0x371f32 : fjord ? 0x193864 : 0x5e8038);
 
     this.botGlide.clear();
     this.ripple = undefined;
-    if (fjord) this.clearing = new Clearing(this.mapWidth, this.mapHeight, fjordCoast(this.mapWidth, this.mapHeight));
-    const objects = fjord ? paintFjord(this, this.clearing, this.mapWidth, this.mapHeight) : this.buildGrassland();
+    let objects: GameObject[];
+    if (inferno) {
+      this.clearing = new Clearing(this.mapWidth, this.mapHeight, keepCoast);
+      const keep = paintKeep(this);
+      this.ripple = keep.animate;
+      objects = keep.rocks.concat(this.clearing.forest);
+    } else if (fjord) {
+      this.clearing = new Clearing(this.mapWidth, this.mapHeight, fjordCoast(this.mapWidth, this.mapHeight));
+      objects = paintFjord(this, this.clearing, this.mapWidth, this.mapHeight);
+    } else objects = this.buildGrassland();
     this.registerAnimations();
     this.setDinoTextureFilter();
     this.registerPropFrames();
@@ -698,6 +709,7 @@ export class GameScene extends Phaser.Scene {
     this.gsPlayers = finalPlayers;
     this.plains = new SummerPlains(this, {
       fjord,
+      inferno,
       w: this.mapWidth, h: this.mapHeight, online: this.isOnlineMp,
       roomCode: this.roomCode, uid: this.isOnlineMp ? this.localUserId! : 'player',
       seed: this.isOnlineMp ? this.serverStartTime! : restored?.plains?.seed ?? Date.now(),

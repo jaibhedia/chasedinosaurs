@@ -1,6 +1,7 @@
 import * as Phaser from 'phaser';
 import { creek } from './clearing';
 import { iceDistance } from './fjord';
+import { crossings, crust, molten, ventPhase, vents } from './inferno';
 import {
   collect,
   consume,
@@ -17,7 +18,7 @@ import {
   type Item,
   type Point,
 } from '../../server/src/plains';
-import { usePlainsHud, type PlainsHudState } from '@/components/PlainsHud';
+import { usePlainsHud, itemHint, type PlainsHudState } from '@/components/PlainsHud';
 import { useGameStore, type Player, type MinimapDot } from '@/store/gameStore';
 import { getGameSocket } from '@/lib/socketBridge';
 import { audioManager } from '@/utils/audioManager';
@@ -37,7 +38,7 @@ export function preloadPlains(scene: Phaser.Scene) {
       frameWidth: 64,
       frameHeight: 64,
     });
-  for (const key of ['portal', 'fjord-portal'])
+  for (const key of ['portal', 'fjord-portal', 'inferno-portal'])
     scene.load.spritesheet(`plains-${key}`, `${import.meta.env.BASE_URL}assets/plains/${key}.png`, {
       frameWidth: 48,
       frameHeight: 64,
@@ -68,6 +69,7 @@ export function terrain(w: number, h: number) {
 
 interface Options {
   fjord: boolean;
+  inferno: boolean;
   w: number;
   h: number;
   seed: number;
@@ -125,14 +127,14 @@ export class SummerPlains {
     const restoredBag = this.state.bags[opts.uid];
     if (restoredBag && String(restoredBag.held) === 'mushroom') restoredBag.held = 'dash';
     if (restoredBag && String(restoredBag.active) === 'mushroom') delete restoredBag.active;
-    this.ground = opts.fjord ? { mud: [] } : terrain(w, h);
+    this.ground = opts.fjord || opts.inferno ? { mud: [] } : terrain(w, h);
     this.water = creek(w, h);
     const plan = planPlains(seed, online, w, h);
     this.points = plan.points;
     this.schedule = plan.schedule;
     this.portals = landmarks(w, h).portals;
     for (const p of this.portals) scene.add.ellipse(p.x, p.y + 21, 60, 12, 0x472d15, 0.35).setDepth(-4);
-    const portalTexture = opts.fjord ? 'plains-fjord-portal' : 'plains-portal';
+    const portalTexture = opts.inferno ? 'plains-inferno-portal' : opts.fjord ? 'plains-fjord-portal' : 'plains-portal';
     this.gates = this.portals.map((p) => ({
       sprite: scene.add.image(p.x, p.y, portalTexture).setOrigin(0.5, 0.92).setScale(2).setDepth(-3),
       glow: scene.add
@@ -358,7 +360,7 @@ export class SummerPlains {
   }
 
   wading(x: number, y: number) {
-    return !this.opts.fjord && this.water.wet(x, y + 22); // sprite's feet
+    return !this.opts.fjord && !this.opts.inferno && this.water.wet(x, y + 22); // sprite's feet
   }
 
   private trail(p: Player, t: number) {
@@ -416,6 +418,7 @@ export class SummerPlains {
     const item = this.active(p);
     const boost = item === 'pepper' && !p.speedBoostActive ? 1.35 : 1;
     if (this.opts.fjord) return this.skating(p) ? boost * 1.3 : boost;
+    if (this.opts.inferno) return this.inLava(p) ? boost * 0.42 : boost;
     if (this.wading(p.x, p.y)) return boost * 0.35;
     if (item === 'feather') return boost;
     const muddy = this.onMud(p);
@@ -432,6 +435,25 @@ export class SummerPlains {
     return dots;
   }
 
+  private inLava(p: Player) {
+    return molten(p.x, p.y + 22, this.elapsed) && this.active(p) !== 'feather';
+  }
+
+  private updateVents(t: number, players: Player[]) {
+    vents.forEach((vent, i) => {
+      if (ventPhase(t, i) !== 'eruption') return;
+      for (const p of players) {
+        if (distance(p, vent) > 60 || p.isInvincible || this.active(p) === 'shell' || this.stunned(p)) continue;
+        const key = `vent:${i}:${Math.floor((t + (i % 4)*2400)/9600)}:${p.id}`;
+        if (this.hits.has(key)) continue;
+        this.hits.add(key);
+        this.stuns.set(p.id, t + 550);
+        this.opts.impact(p, vent);
+        this.opts.label(p, 'ERUPTION!', '#ffb455');
+      }
+    });
+  }
+
   update(t: number, me: Player | undefined, controlled: Player[], players: Player[]) {
     this.elapsed = t;
     this.me = me;
@@ -444,12 +466,13 @@ export class SummerPlains {
     this.surge = event?.name === 'Power surge' && event.age >= 0;
     const shower = this.schedule.find((e) => e.name === 'Meteor shower');
     if (shower) this.meteors(t - shower.start, controlled);
+    if (this.opts.inferno) this.updateVents(t, controlled);
     for (const p of players) if (p.character.spriteId !== 'mira') this.trail(p, t);
     const wet = !!me && this.wading(me.x, me.y);
     if (me && wet && !this.inWater) this.opts.label(me, 'WADING · SLOW', '#baf6ec');
     this.inWater = wet;
-    const muddy = !!me && !wet && this.active(me) !== 'feather' && this.onMud(me);
-    if (me && muddy && !this.inMud) this.opts.label(me, 'MUD · SLOW', '#ffc93c');
+    const muddy = !!me && (this.opts.inferno ? this.inLava(me) : !wet && this.active(me) !== 'feather' && this.onMud(me));
+    if (me && muddy && !this.inMud) this.opts.label(me, this.opts.inferno ? 'LAVA · SLOW' : 'MUD · SLOW', '#ffc93c');
     this.inMud = muddy;
     let nearest = 365;
     this.preview.setVisible(false);
@@ -479,7 +502,7 @@ export class SummerPlains {
         );
         if (y !== undefined) {
           nearest = dist;
-          const hint = item === 'feather' && this.opts.fjord ? 'Ice grip' : items[item].hint;
+          const hint = itemHint(item, useGameStore.getState().selectedMap?.id);
           this.preview.setText(hint).setPosition(p.x, y).setVisible(true);
         }
       }
@@ -506,6 +529,11 @@ export class SummerPlains {
     });
     const bag = this.state.bags[uid];
     const active = me && this.active(me);
+    // Teach the first cycle, then only warn runners close to a crossing.
+    const crossing = this.opts.inferno && !event && me && (
+      (t >= 6000 && t < 7600) ||
+      (crust(t) === 'breaking' && crossings.some(point => distance(me, point) < 350))
+    );
     const hud: PlainsHudState = {
       meteorWarning: event?.name === 'Meteor shower' && event.age < 0,
       held: bag?.held,
@@ -515,9 +543,9 @@ export class SummerPlains {
         ? `${event.name} ${
             event.age < 0 ? `in ${Math.ceil(-event.age / 1000)}…` : `· ${Math.ceil((9000 - event.age) / 1000)}s`
           }`
-        : undefined,
-      instruction: event ? instructions[event.name] : undefined,
-      showIntro: !!me && t >= 2500 && t < 7800 && !bag?.held && !active,
+        : crossing ? (crust(t)==='breaking' ? 'Lava returning!' : 'Lava shortcuts open') : undefined,
+      instruction: event ? instructions[event.name] : crossing ? 'Watch the stepping stones' : undefined,
+      showIntro: !!me && t >= 2500 && t < (this.opts.inferno ? 6000 : 7800) && !bag?.held && !active,
     };
     const prev = usePlainsHud.getState();
     if (

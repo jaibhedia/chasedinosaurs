@@ -163,7 +163,9 @@ export class Clearing {
         const rx = x - a.x - t * dx,
           ry = y - a.y - t * dy;
         const d2 = rx * rx + ry * ry;
-        if (d2 >= best) continue;
+        // At a recessed corner the first edge may be collinear with the
+        // query. Let the adjoining edge supply the missing inward sign.
+        if (d2 > best || (d2 === best && signed !== 0)) continue;
         best = d2;
         const len = Math.sqrt(len2);
         nx = -dy / len;

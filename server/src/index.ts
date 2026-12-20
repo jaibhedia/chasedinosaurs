@@ -399,7 +399,7 @@ io.on('connection', (socket: Socket<any, any, any, SocketData>) => {
       connected: true,
       socket_id: socket.id,
     };
-    const mapId = data.mapId === 'fjord' ? 'fjord' : 'map-1';
+    const mapId = data.mapId === 'fjord' || data.mapId === 'inferno' ? data.mapId : 'map-1';
     rooms.set(roomCode, newRoom(mapId, data.isPublic !== false, player));
     socket.data.userId = data.userId;
     socket.data.roomCode = roomCode;
@@ -506,7 +506,7 @@ io.on('connection', (socket: Socket<any, any, any, SocketData>) => {
         return;
       }
       rc = genRoomCode();
-      room = newRoom(Math.random() < 0.5 ? 'fjord' : 'map-1', false, player, true);
+      room = newRoom(['map-1', 'fjord', 'inferno'][Math.floor(Math.random() * 3)], false, player, true);
       room.startsAt = now + QUICK_WAIT_MS;
       const code = rc;
       room.autoStart = setTimeout(() => startMatch(code), QUICK_WAIT_MS);

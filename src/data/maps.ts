@@ -15,4 +15,11 @@ export const gameMaps: GameMap[] = [
     width: 5760,
     height: 3584,
   },
+  {
+    id: 'inferno',
+    name: 'Inferno Keep',
+    description: 'Cross cooled lava. Dodge erupting vents.',
+    width: 5760,
+    height: 3584,
+  },
 ];

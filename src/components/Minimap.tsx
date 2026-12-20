@@ -2,38 +2,46 @@ import { memo, useMemo } from 'react';
 import { useGameStore, useMinimap, type GameObject } from '@/store/gameStore';
 import { creek, creekX, contours } from '@/scene/clearing';
 import { fjordCoast, iceDistance } from '@/scene/fjord';
+import { keepCoast, molten, vents } from '@/scene/inferno';
 
 /**
  * The obstacle layer, drawn once to an image. It used to be ~4,400 SVG rects re-rendered
  * with every blip update (12 times a second), which cost more than the game itself on a
  * phone. Obstacles never move, so they're painted once per arena and size.
  */
-function bakeObstacles(objects: GameObject[], mapW: number, mapH: number, W: number, H: number, fjord: boolean): string {
+function bakeObstacles(objects: GameObject[], mapW: number, mapH: number, W: number, H: number, arena?: string): string {
+  const fjord = arena === 'fjord', inferno = arena === 'inferno';
   const scale = 2; // crisp on high-DPI screens
   const canvas = document.createElement('canvas');
   canvas.width = W * scale;
   canvas.height = H * scale;
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
-  ctx.fillStyle = fjord ? '#172e53' : '#13291e';
+  ctx.fillStyle = inferno ? '#271624' : fjord ? '#172e53' : '#13291e';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   const sx = (W * scale) / mapW;
   const sy = (H * scale) / mapH;
   ctx.beginPath();
-  for (const path of (fjord ? fjordCoast : contours)(mapW, mapH)) {
+  for (const path of inferno ? keepCoast : (fjord ? fjordCoast : contours)(mapW, mapH)) {
     path.forEach(({ x, y }, i) => {
       if (i === 0) ctx.moveTo(x * sx, y * sy);
       else ctx.lineTo(x * sx, y * sy);
     });
     ctx.closePath();
   }
-  ctx.fillStyle = fjord ? '#abcde4' : '#416637';
+  ctx.fillStyle = inferno ? '#845455' : fjord ? '#abcde4' : '#416637';
   ctx.fill();
-  ctx.strokeStyle = fjord ? '#eefaff' : '#81a452';
+  ctx.strokeStyle = inferno ? '#dc7945' : fjord ? '#eefaff' : '#81a452';
   ctx.lineWidth = scale;
   ctx.stroke();
   ctx.clip();
-  if (fjord) {
+  if (inferno) {
+    ctx.fillStyle = '#ff8125';
+    for (let y = 0; y < canvas.height; y++)
+      for (let x = 0; x < canvas.width; x++)
+        if (molten(x / sx, y / sy, 0)) ctx.fillRect(x, y, 1, 1);
+    for (const p of vents) ctx.fillRect(p.x * sx - 3, p.y * sy - 3, 6, 6);
+  } else if (fjord) {
     ctx.fillStyle = '#388cbd';
     for (let y = 0; y < canvas.height; y++)
       for (let x = 0; x < canvas.width; x++)
@@ -51,7 +59,7 @@ function bakeObstacles(objects: GameObject[], mapW: number, mapH: number, W: num
   }
   for (const o of objects) {
     if (o.id.startsWith('forest-')) continue;
-    ctx.fillStyle = fjord ? '#443377' : 'rgba(22,41,26,0.9)';
+    ctx.fillStyle = inferno ? '#321c30' : fjord ? '#443377' : 'rgba(22,41,26,0.9)';
     ctx.fillRect(o.x * sx, o.y * sy, Math.max(3, o.width * sx), Math.max(3, o.height * sy));
   }
   return canvas.toDataURL('image/png');
@@ -65,7 +73,7 @@ function bakeObstacles(objects: GameObject[], mapW: number, mapH: number, W: num
 export const Minimap = memo(function Minimap({ isMobile = false }: { isMobile?: boolean }) {
   const minimap = useMinimap();
   const gameObjects = useGameStore((s) => s.gameObjects);
-  const fjord = useGameStore((s) => s.selectedMap?.id === 'fjord');
+  const arena = useGameStore((s) => s.selectedMap?.id);
 
   // Compact on touch so it tucks into the top-right and never collides with the joystick
   // (bottom-right) or the power-up button (bottom-left).
@@ -77,8 +85,8 @@ export const Minimap = memo(function Minimap({ isMobile = false }: { isMobile?: 
         ? Math.max(54, Math.round(W * (minimap.h / minimap.w)))
         : Math.round(Math.min(150, Math.max(96, W * (minimap.h / minimap.w))));
   const backdrop = useMemo(
-    () => (H > 0 ? bakeObstacles(gameObjects, minimap.w, minimap.h, W, H, fjord) : ''),
-    [gameObjects, minimap.w, minimap.h, W, H, fjord],
+    () => (H > 0 ? bakeObstacles(gameObjects, minimap.w, minimap.h, W, H, arena) : ''),
+    [gameObjects, minimap.w, minimap.h, W, H, arena],
   );
   if (!minimap.w || !minimap.h || minimap.dots.length === 0) return null;
 
