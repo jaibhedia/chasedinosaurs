@@ -979,6 +979,9 @@ export class GameScene extends Phaser.Scene {
         if (v && sp > 20) this.faceToward(p.id, v.vx / sp);
       }
       spr.setFlipX(this.facingLeft[p.id] === true);
+      // Centre the opaque head, not the transparent 24px animation cell.
+      const offset = base === 'mort' ? -6 : base === 'mira' ? -2 : 2;
+      spr.x = spr.flipX ? -offset : offset;
 
       // Shielded dinos keep running: they used to switch to the idle animation, so a
       // shielded dino slid across the map standing still, as if floating in its bubble.

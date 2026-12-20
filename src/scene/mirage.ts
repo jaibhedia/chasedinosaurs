@@ -77,7 +77,7 @@ export class Mirage {
         if (target) {
           // Stay within tag range without stacking both sprites on the carrier.
           const fx = Math.cos(this.flank), fy = Math.sin(this.flank);
-          const radius = BODY / Math.max(Math.abs(fx), Math.abs(fy));
+          const radius = 1 / Math.max(Math.abs(fx) / BODY.x, Math.abs(fy) / BODY.y);
           const x = target.x + side * radius * fx;
           const y = target.y + side * radius * fy;
           const aim = blocked(x, y) ? target : { x, y };

@@ -25,9 +25,8 @@ export const COUNTDOWN_MS = 3000;
  * (~33ms) old, at up to ~600px/s with a speed boost, plus network jitter.
  */
 const LATENCY_SLACK = 65;
-// Keep the previous 120px straight-line validation limit. The larger body
-// already accounts for some of the old centre-to-centre latency allowance.
-const CONTACT_SLACK = EGG_REACH + LATENCY_SLACK - BODY - 1;
+// Keep the longest straight-line validation limit at 120px including rounding.
+const CONTACT_SLACK = EGG_REACH + LATENCY_SLACK - BODY.y - 1;
 /** A fresh holder can't be robbed for this long (matches EGG_GRACE_MS). */
 const GRACE_MS = 1800;
 /** Minimum gap between two handoffs (matches TAG_COOLDOWN). */
