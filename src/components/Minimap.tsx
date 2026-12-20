@@ -1,49 +1,57 @@
 import { memo, useMemo } from 'react';
 import { useGameStore, useMinimap, type GameObject } from '@/store/gameStore';
 import { creek, creekX, contours } from '@/scene/clearing';
+import { fjordCoast, iceDistance } from '@/scene/fjord';
 
 /**
  * The obstacle layer, drawn once to an image. It used to be ~4,400 SVG rects re-rendered
  * with every blip update (12 times a second), which cost more than the game itself on a
  * phone. Obstacles never move, so they're painted once per arena and size.
  */
-function bakeObstacles(objects: GameObject[], mapW: number, mapH: number, W: number, H: number): string {
+function bakeObstacles(objects: GameObject[], mapW: number, mapH: number, W: number, H: number, fjord: boolean): string {
   const scale = 2; // crisp on high-DPI screens
   const canvas = document.createElement('canvas');
   canvas.width = W * scale;
   canvas.height = H * scale;
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
-  ctx.fillStyle = '#13291e';
+  ctx.fillStyle = fjord ? '#172e53' : '#13291e';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   const sx = (W * scale) / mapW;
   const sy = (H * scale) / mapH;
   ctx.beginPath();
-  for (const path of contours(mapW, mapH)) {
+  for (const path of (fjord ? fjordCoast : contours)(mapW, mapH)) {
     path.forEach(({ x, y }, i) => {
       if (i === 0) ctx.moveTo(x * sx, y * sy);
       else ctx.lineTo(x * sx, y * sy);
     });
     ctx.closePath();
   }
-  ctx.fillStyle = '#416637';
+  ctx.fillStyle = fjord ? '#abcde4' : '#416637';
   ctx.fill();
-  ctx.strokeStyle = '#81a452';
+  ctx.strokeStyle = fjord ? '#eefaff' : '#81a452';
   ctx.lineWidth = scale;
   ctx.stroke();
   ctx.clip();
-  ctx.beginPath();
-  for (let y = 0; y <= mapH; y += 16) ctx.lineTo(creekX(mapW, mapH, y) * sx, y * sy);
-  ctx.strokeStyle = '#51afbf';
-  ctx.lineWidth = Math.max(2, 110 * sx);
-  ctx.stroke();
-  const { bridges, unit, river } = creek(mapW, mapH);
-  ctx.fillStyle = '#ffd584';
-  for (const row of bridges)
-    ctx.fillRect((river(row) - 46) * unit * sx, (row - 14) * unit * sy, 92 * unit * sx, 31 * unit * sy);
+  if (fjord) {
+    ctx.fillStyle = '#388cbd';
+    for (let y = 0; y < canvas.height; y++)
+      for (let x = 0; x < canvas.width; x++)
+        if (iceDistance(x / sx - mapW / 2, y / sy - mapH / 2) < 0) ctx.fillRect(x, y, 1, 1);
+  } else {
+    ctx.beginPath();
+    for (let y = 0; y <= mapH; y += 16) ctx.lineTo(creekX(mapW, mapH, y) * sx, y * sy);
+    ctx.strokeStyle = '#51afbf';
+    ctx.lineWidth = Math.max(2, 110 * sx);
+    ctx.stroke();
+    const { bridges, unit, river } = creek(mapW, mapH);
+    ctx.fillStyle = '#ffd584';
+    for (const row of bridges)
+      ctx.fillRect((river(row) - 46) * unit * sx, (row - 14) * unit * sy, 92 * unit * sx, 31 * unit * sy);
+  }
   for (const o of objects) {
     if (o.id.startsWith('forest-')) continue;
-    ctx.fillStyle = 'rgba(22,41,26,0.9)';
+    ctx.fillStyle = fjord ? '#443377' : 'rgba(22,41,26,0.9)';
     ctx.fillRect(o.x * sx, o.y * sy, Math.max(3, o.width * sx), Math.max(3, o.height * sy));
   }
   return canvas.toDataURL('image/png');
@@ -57,6 +65,7 @@ function bakeObstacles(objects: GameObject[], mapW: number, mapH: number, W: num
 export const Minimap = memo(function Minimap({ isMobile = false }: { isMobile?: boolean }) {
   const minimap = useMinimap();
   const gameObjects = useGameStore((s) => s.gameObjects);
+  const fjord = useGameStore((s) => s.selectedMap?.id === 'fjord');
 
   // Compact on touch so it tucks into the top-right and never collides with the joystick
   // (bottom-right) or the power-up button (bottom-left).
@@ -68,8 +77,8 @@ export const Minimap = memo(function Minimap({ isMobile = false }: { isMobile?: 
         ? Math.max(54, Math.round(W * (minimap.h / minimap.w)))
         : Math.round(Math.min(150, Math.max(96, W * (minimap.h / minimap.w))));
   const backdrop = useMemo(
-    () => (H > 0 ? bakeObstacles(gameObjects, minimap.w, minimap.h, W, H) : ''),
-    [gameObjects, minimap.w, minimap.h, W, H],
+    () => (H > 0 ? bakeObstacles(gameObjects, minimap.w, minimap.h, W, H, fjord) : ''),
+    [gameObjects, minimap.w, minimap.h, W, H, fjord],
   );
   if (!minimap.w || !minimap.h || minimap.dots.length === 0) return null;
 

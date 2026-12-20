@@ -9,6 +9,7 @@ import { useGameStore } from '@/store/gameStore';
 import { useSocket, type LobbyPlayer } from '@/providers/SocketProvider';
 import { characters } from '@/data/characters';
 import { gameMaps } from '@/data/maps';
+import { ArenaPicker } from '@/components/ArenaPicker';
 import { usePageTitle } from '@/hooks/usePageTitle';
 import { getServerOffset } from '@/lib/socketBridge';
 import { copyText } from '@/lib/clipboard';
@@ -45,6 +46,7 @@ export default function Lobby({ quick = false }: { quick?: boolean }) {
   const [isInRoom, setIsInRoom] = useState(false);
   const [error, setError] = useState('');
   const [isPublic, setIsPublic] = useState(true);
+  const [arena, setArena] = useState(gameMaps[0].id);
   const [publicRooms, setPublicRooms] = useState<PublicRoom[]>([]);
   const [charNotice, setCharNotice] = useState('');
   /** Which copy/share button just worked, for its "Copied!" label. */
@@ -126,7 +128,8 @@ export default function Lobby({ quick = false }: { quick?: boolean }) {
     return () => clearInterval(t);
   }, [socket, isInRoom, roomCode]);
 
-  const enterRoom = (code: string, list: LobbyPlayer[], info?: { quick?: boolean; startsAt?: number | null }) => {
+  const enterRoom = (code: string, list: LobbyPlayer[], info?: { room?: { map_id: string }; quick?: boolean; startsAt?: number | null }) => {
+    if (info?.room) setArena(info.room.map_id);
     setRoomCode(code);
     setStoreRoomCode(code);
     setPlayers(list ?? []);
@@ -206,12 +209,12 @@ export default function Lobby({ quick = false }: { quick?: boolean }) {
     try {
       const res = await createRoom({
         userId,
-        mapId: gameMaps[0].id,
+        mapId: arena,
         characterId: charNum(character),
         playerName,
         isPublic,
       });
-      enterRoom(res.roomCode, res.players);
+      enterRoom(res.roomCode, res.players, res);
     } catch (err) {
       setError((err as Error).message || 'Could not create a room.');
     } finally {
@@ -372,6 +375,7 @@ export default function Lobby({ quick = false }: { quick?: boolean }) {
               <p className="hidden md:block short:hidden text-[#f4e7c3]/60 text-sm mb-4 flex-1">
                 {isPublic ? 'Anyone can find it in the public list.' : 'Only people with the code can join.'}
               </p>
+              <div className="mb-3"><ArenaPicker id={arena} select={setArena} /></div>
               <Button onClick={handleCreate} disabled={busy !== null} className="w-full mt-auto" data-testid="lobby-create">
                 {busy === 'create' ? 'Creating…' : 'Create'}
               </Button>
@@ -415,6 +419,7 @@ export default function Lobby({ quick = false }: { quick?: boolean }) {
                     className="w-full flex items-center justify-between gap-2 px-2 py-1.5 bg-[#4d2813] pixel-border text-left hover:brightness-110 disabled:opacity-50"
                   >
                     <span className="font-bold text-[#f4e7c3] tracking-widest">{room.room_code}</span>
+                    <span className="text-sm text-[#f4e7c3]">{gameMaps.find(map => map.id === room.map_id)?.name}</span>
                     <span className="inline-flex items-center gap-1 text-sm text-[#ffc93c]">
                       {room.current_players}/{MAX_PLAYERS} <ArrowRight className="w-3.5 h-3.5" />
                     </span>
@@ -445,6 +450,7 @@ export default function Lobby({ quick = false }: { quick?: boolean }) {
       <div className="w-full max-w-5xl mx-auto my-auto grid md:grid-cols-2 gap-3 md:gap-6">
         {/* Left: room + roster */}
         <div className="space-y-3 md:space-y-4">
+          <p className="text-center font-bold text-[#ffc93c]">{gameMaps.find(map => map.id === arena)?.name}</p>
           {quickRoom ? (
           <div className="p-3 md:p-5 pixel-panel text-center" data-testid="quick-header">
             <p className="text-[#f4e7c3]/70 text-sm">Quick Play</p>

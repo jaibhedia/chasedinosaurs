@@ -22,6 +22,7 @@ export function PlainsHud() {
   const pad = useGamepadConnected();
   const side = useGameStore((s) => (s.stickSide === 'left' ? 'right' : 'left'));
   const paused = useGameStore((s) => s.paused);
+  const fjord = useGameStore((s) => s.selectedMap?.id === 'fjord');
   const playing = useGameStore((s) => s.gamePhase === 'playing');
   if (paused || !playing) return null;
   const icon = active ?? held;
@@ -63,7 +64,7 @@ export function PlainsHud() {
           <img width={32} height={32} src={`${import.meta.env.BASE_URL}assets/plains/${icon}.png`} alt="" />
           <span className="flex flex-col text-left leading-none">
             <span className="text-[#ffc93c]">
-              {active ? `${seconds}s` : pad ? '[X]' : touch ? 'Tap' : '[E]'} {items[icon].hint}
+              {active ? `${seconds}s` : pad ? '[X]' : touch ? 'Tap' : '[E]'} {fjord && icon === 'feather' ? 'Ice grip' : items[icon].hint}
             </span>
             <span className="text-sm">{items[icon].name}</span>
           </span>

@@ -1,5 +1,6 @@
 import * as Phaser from 'phaser';
 import { creek } from './clearing';
+import { iceDistance } from './fjord';
 import {
   collect,
   consume,
@@ -65,6 +66,7 @@ export function terrain(w: number, h: number) {
 }
 
 interface Options {
+  fjord: boolean;
   w: number;
   h: number;
   seed: number;
@@ -122,7 +124,7 @@ export class SummerPlains {
     const restoredBag = this.state.bags[opts.uid];
     if (restoredBag && String(restoredBag.held) === 'mushroom') restoredBag.held = 'dash';
     if (restoredBag && String(restoredBag.active) === 'mushroom') delete restoredBag.active;
-    this.ground = terrain(w, h);
+    this.ground = opts.fjord ? { mud: [] } : terrain(w, h);
     this.water = creek(w, h);
     const plan = planPlains(seed, online, w, h);
     this.points = plan.points;
@@ -354,7 +356,7 @@ export class SummerPlains {
   }
 
   wading(x: number, y: number) {
-    return this.water.wet(x, y + 22); // sprite's feet
+    return !this.opts.fjord && this.water.wet(x, y + 22); // sprite's feet
   }
 
   private trail(p: Player, t: number) {
@@ -400,9 +402,18 @@ export class SummerPlains {
     return this.stunRemaining(p) > 0;
   }
 
+  private skating(p: Player) {
+    return this.opts.fjord && iceDistance(p.x - this.opts.w/2, p.y + 22 - this.opts.h/2) < 0;
+  }
+
+  drifting(p: Player) {
+    return this.skating(p) && this.active(p) !== 'feather';
+  }
+
   speed(p: Player) {
     const item = this.active(p);
     const boost = item === 'pepper' && !p.speedBoostActive ? 1.35 : 1;
+    if (this.opts.fjord) return this.skating(p) ? boost * 1.3 : boost;
     if (this.wading(p.x, p.y)) return boost * 0.35;
     if (item === 'feather') return boost;
     const muddy = this.onMud(p);
@@ -466,7 +477,8 @@ export class SummerPlains {
         );
         if (y !== undefined) {
           nearest = dist;
-          this.preview.setText(items[item].hint).setPosition(p.x, y).setVisible(true);
+          const hint = item === 'feather' && this.opts.fjord ? 'Ice grip' : items[item].hint;
+          this.preview.setText(hint).setPosition(p.x, y).setVisible(true);
         }
       }
       // Vita sees the actual item beyond the camera, not just a minimap cross.

@@ -1,4 +1,4 @@
-import type { GameObject } from '@/store/gameStore';
+import type { GameObject } from './gameObject';
 import type { Point } from '../../server/src/plains';
 
 // Clockwise survey of the valley as a percentage of the backing artwork.
@@ -105,8 +105,8 @@ export function contours(w: number, h: number) {
 export class Clearing {
   readonly paths: Point[][];
   readonly forest: GameObject[] = [];
-  constructor(w: number, h: number) {
-    this.paths = contours(w, h);
+  constructor(w: number, h: number, paths = contours(w, h)) {
+    this.paths = paths;
     const step = 8;
     let above = new Map<string, GameObject>();
     for (let top = 0; top < h; top += step) {

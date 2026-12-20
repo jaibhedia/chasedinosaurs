@@ -14,7 +14,10 @@ everyone else hunts them. Whoever is holding it when the timer hits zero wins.
 - Run over a pickup (cyan cross on the map). Use the item with E, controller X or its
   touch button. Space, controller A or the bolt triggers your dino's own power.
   The single-use Dash carries you up to ten tiles in your aimed direction, stopping at obstacles.
-- Wade through the western stream at 35% speed or take either bridge at full speed.
+- **Frostbite Fjord** has two crossing ice tracks. Skate 30% faster, drift through
+  corners, or cut across snow for grip. Sky feather gives full grip at ice speed.
+  Choose the arena in Solo or when creating a room. Quick Play picks one per room.
+- **Summer Plains:** Wade through the western stream at 35% speed or take either bridge at full speed.
   Cut through the winding bamboo pass or circle the grove. Amber rifts link the
   east and west gates. Both close for two seconds after a crossing.
 - Each round has a 75% chance of events: one in solo, one or two online. Meteor strikes and hot craters knock

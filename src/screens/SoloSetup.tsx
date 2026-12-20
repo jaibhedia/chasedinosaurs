@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { ArenaPicker } from '@/components/ArenaPicker';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Zap } from 'lucide-react';
@@ -23,6 +24,7 @@ const DIFFICULTIES: Array<{ id: Difficulty; label: string; hint: string; color: 
  */
 export default function SoloSetup() {
   const navigate = useNavigate();
+  const [arena, setArena] = useState(gameMaps[0].id);
   const { setGameMode, setCharacter, setMap, difficulty, setDifficulty, initUserId, resetMatch, setRoomCode } = useGameStore();
   usePageTitle('Pick your dino');
 
@@ -33,7 +35,7 @@ export default function SoloSetup() {
   const start = (character: Character) => {
     setGameMode('single-player');
     setCharacter(character);
-    setMap(gameMaps[0]);
+    setMap(gameMaps.find(map => map.id === arena)!);
     setRoomCode(null);
     resetMatch();
     saveMatchConfig();
@@ -52,6 +54,7 @@ export default function SoloSetup() {
       <div className="w-full max-w-6xl mx-auto my-auto text-center space-y-3 md:space-y-6 short:space-y-2 relative z-10">
         <h1 className="text-lg md:text-3xl short:text-base title-pixel">Pick your dino</h1>
 
+        <ArenaPicker id={arena} select={setArena} />
         {/* Difficulty */}
         <div className="mx-auto flex max-w-xl flex-col items-center gap-1.5">
           <div className="grid w-full grid-cols-3 gap-2" role="radiogroup" aria-label="Bot difficulty">

@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import { cleanName, defaultName } from '@/lib/playerName';
+import type { GameObject } from '../scene/gameObject';
+export type { GameObject };
 
 export type GameMode = 'single-player' | 'multiplayer';
 /** Solo bot strength. Multiplayer fill-bots always play on 'normal'. */
@@ -102,21 +104,6 @@ export interface ScoreRow {
   steals: number;
   hasEgg: boolean;
   isSelf: boolean;
-}
-
-export interface GameObject {
-  id: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  type: 'furniture' | 'wall' | 'hiding-spot';
-  color: string;
-  propType?: string;
-  isPushable?: boolean;
-  vx?: number;
-  vy?: number;
-  mass?: number;
 }
 
 const USER_ID_STORAGE_KEY = 'chaseUserId';

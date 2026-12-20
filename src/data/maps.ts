@@ -1,16 +1,18 @@
 import { GameMap } from '@/store/gameStore';
 
-/**
- * Arenas. There is one for now: every earlier "map" rendered this same grassland, so
- * offering a choice between three names was offering no choice at all. New arenas get
- * added here once they have their own art and layout.
- */
 export const gameMaps: GameMap[] = [
   {
     id: 'map-1',
     name: 'Summer Plains',
-    description: 'Open grassland with tree groves, bushes and long sightlines',
+    description: 'Race across bridges or cut through the creek.',
     width: 2200,
     height: 1200,
+  },
+  {
+    id: 'fjord',
+    name: 'Frostbite Fjord',
+    description: 'Drift faster on blue ice. Cut onto snow for grip.',
+    width: 5760,
+    height: 3584,
   },
 ];

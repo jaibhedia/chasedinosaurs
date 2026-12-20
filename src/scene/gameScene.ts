@@ -6,6 +6,8 @@ import { drawItemEffect } from './itemEffects';
 import { Mirage, type Split } from './mirage';
 import { frameReporter } from './performance';
 import { Clearing, creekX } from './clearing';
+import { fjordCoast } from './fjord';
+import { paintFjord } from './paintFjord';
 import { paintValley } from './landscape';
 import { ONLINE_SIZE, landmarks, pickupLanes, items } from '../../server/src/plains';
 import { audioManager } from '@/utils/audioManager';
@@ -305,7 +307,9 @@ export class GameScene extends Phaser.Scene {
   /** Each bot's heading (x part), smoothed over a few frames. */
   private botHeadX: Record<string, number> = {};
   private clearing!: Clearing;
-  private ripple!: (elapsed: number) => void;
+  private ripple?: (elapsed: number) => void;
+  private botGlide = new Map<string, { x: number; y: number }>();
+  private botBlend = 1;
 
   constructor() {
     super({ key: 'GameScene' });
@@ -505,13 +509,13 @@ export class GameScene extends Phaser.Scene {
     setTimeRemaining(startTimer);
     if (startPhase === 'countdown') audioManager.play('beep');
 
-    // All maps are the FreeEnviro grassland now. Multiplayer uses FIXED dimensions so
-    // every client builds the SAME forest (identical bounds + obstacle layout);
-    // single-player grows with the screen but stays a roomy clearing.
-    const cols = this.gameMode === 'multiplayer'
+    // Fixed dimensions keep both ice circuits and the outer pickups inside the shelf.
+    const fjord = this.mapId === 'fjord';
+    const fixed = this.gameMode === 'multiplayer' || fjord;
+    const cols = fixed
       ? MP_MAP_COLS
       : Math.max(170, Math.ceil(this.scale.width / TECH_TILE_SIZE) + 6);
-    const rows = this.gameMode === 'multiplayer'
+    const rows = fixed
       ? MP_MAP_ROWS
       : Math.max(110, Math.ceil(this.scale.height / TECH_TILE_SIZE) + 6);
     
@@ -523,11 +527,12 @@ export class GameScene extends Phaser.Scene {
     // playable perimeter to movement, spawn checks and the minimap.
     this.cameras.main.setBounds(0, 0, this.mapWidth, this.mapHeight);
     this.physics.world.setBounds(0, 0, this.mapWidth, this.mapHeight);
-    this.cameras.main.setBackgroundColor(0x5e8038); // grass green behind the tilemap
+    this.cameras.main.setBackgroundColor(fjord ? 0x193864 : 0x5e8038);
 
-    // Builds the grass ground layer + dirt paths and returns every obstacle collider
-    // (forest border, tree groves, bush clumps, plateau landmarks) with its propType.
-    const objects = this.buildGrassland();
+    this.botGlide.clear();
+    this.ripple = undefined;
+    if (fjord) this.clearing = new Clearing(this.mapWidth, this.mapHeight, fjordCoast(this.mapWidth, this.mapHeight));
+    const objects = fjord ? paintFjord(this, this.clearing, this.mapWidth, this.mapHeight) : this.buildGrassland();
     this.registerAnimations();
     this.setDinoTextureFilter();
     this.registerPropFrames();
@@ -692,6 +697,7 @@ export class GameScene extends Phaser.Scene {
 
     this.gsPlayers = finalPlayers;
     this.plains = new SummerPlains(this, {
+      fjord,
       w: this.mapWidth, h: this.mapHeight, online: this.isOnlineMp,
       roomCode: this.roomCode, uid: this.isOnlineMp ? this.localUserId! : 'player',
       seed: this.isOnlineMp ? this.serverStartTime! : restored?.plains?.seed ?? Date.now(),
@@ -871,7 +877,7 @@ export class GameScene extends Phaser.Scene {
         if (holding) holding.eggHeldMs = (holding.eggHeldMs ?? 0) + Math.min(delta, 250);
         const local = this.spectating ? undefined : this.gsPlayers.find(p => p.id === 'player');
         const elapsed = Date.now() - this.clockStart - 3000;
-        this.ripple(elapsed);
+        this.ripple?.(elapsed);
         this.plains.update(elapsed, local,
           this.gsPlayers.filter(p => p === local || (p.isBot && this.agentAuthority)), this.gsPlayers);
         this.resolveBodyContacts();
@@ -2754,8 +2760,11 @@ export class GameScene extends Phaser.Scene {
     // Crisp accel/decel at the zoomed-in scale. Reversing gets the stopping rate, so a
     // turn-around doesn't coast through a slow patch in the middle.
     const reversing = hasInput && vel.vx * targetVx + vel.vy * targetVy < 0;
-    const accelBlend = 1 - Math.exp(-(human.character.spriteId === 'doux' ? 64 : reversing ? 40 : 32) * dt);
-    const dragBlend = 1 - Math.exp(-40 * dt);
+    const drifting = this.plains.drifting(human);
+    const agile = human.character.spriteId === 'doux';
+    const response = drifting ? (agile ? 10 : 6) : agile ? 64 : reversing ? 40 : 32;
+    const accelBlend = 1 - Math.exp(-response * dt);
+    const dragBlend = 1 - Math.exp(-(drifting ? 4 : 40) * dt);
     vel.vx = Phaser.Math.Linear(vel.vx, targetVx, hasInput ? accelBlend : dragBlend);
     vel.vy = Phaser.Math.Linear(vel.vy, targetVy, hasInput ? accelBlend : dragBlend);
 
@@ -2930,6 +2939,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private updateBots(dt: number) {
+    this.botBlend = 1 - Math.exp(-6 * dt);
     // In online MP only the agent-authority steers the fill-agents; everyone else
     // renders them off the broadcast (updateMultiplayerNet → agent-state). Single-
     // player / hidden-fill always own their bots (agentAuthority defaults true there).
@@ -3345,6 +3355,14 @@ export class GameScene extends Phaser.Scene {
       const steered = this.steerAround(player, ux, uy);
       ux = steered.x;
       uy = steered.y;
+      if (this.mapId === 'fjord') {
+        const prev = this.botGlide.get(player.id);
+        if (prev && this.plains.drifting(player)) {
+          ux = Phaser.Math.Linear(prev.x, ux, this.botBlend);
+          uy = Phaser.Math.Linear(prev.y, uy, this.botBlend);
+        }
+        this.botGlide.set(player.id, { x: ux, y: uy });
+      }
       // Smoothed: right on top of its target a bot's heading swings side to side every
       // frame, and facing that raw would spin the sprite.
       const hx = (this.botHeadX[player.id] ?? ux) * 0.85 + ux * 0.15;
