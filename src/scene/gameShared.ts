@@ -1,7 +1,6 @@
 import { Player, GameObject } from '@/store/gameStore';
 
 const PLAYER_SIZE = 25;
-const TAG_DISTANCE = 40;
 const COUNTDOWN_DURATION = 3;
 /**
  * Round length in seconds.
@@ -189,5 +188,5 @@ function createMapObjects(mapId: string, width: number, height: number): GameObj
   return objects;
 }
 
-export { sharedState, PLAYER_SIZE, TAG_DISTANCE, TAG_COOLDOWN, COUNTDOWN_DURATION, GAME_DURATION, ONLINE_GAME_DURATION, checkCollision, findCollider, createMapObjects, findSafeSpawnPosition };
+export { sharedState, PLAYER_SIZE, TAG_COOLDOWN, COUNTDOWN_DURATION, GAME_DURATION, ONLINE_GAME_DURATION, checkCollision, findCollider, createMapObjects, findSafeSpawnPosition };
 export type { SharedState };

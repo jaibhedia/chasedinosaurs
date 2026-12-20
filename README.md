@@ -183,6 +183,8 @@ npm run apk       # build a debug APK from the command line (needs the Android S
 - The arena is generated from a seeded RNG, so every client in a room builds the same map.
 - Each client simulates its own dino and sends its position about 30 times a second; other
   players are dead-reckoned between packets.
+- Dinos block one another. Run into the carrier to steal at body contact, or slide
+  around a defender. Dash stops on contact; Blink can cross a dino but must land clear.
 - The server decides who holds the egg: clients only *claim* it, and the server checks each
   claim against the positions it has seen and broadcasts the new owner with a sequence
   number, so every screen agrees. It also runs the clock and names the winner.

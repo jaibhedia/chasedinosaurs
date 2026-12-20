@@ -11,7 +11,9 @@ import { ONLINE_SIZE, landmarks, pickupLanes, items } from '../../server/src/pla
 import { audioManager } from '@/utils/audioManager';
 import { buzz } from '@/lib/haptics';
 import { cannedLine, type VoiceEvent } from './botVoice';
-import { PLAYER_SIZE, TAG_DISTANCE, TAG_COOLDOWN, GAME_DURATION, ONLINE_GAME_DURATION, checkCollision, findCollider, findSafeSpawnPosition } from './gameShared';
+import { PLAYER_SIZE, TAG_COOLDOWN, GAME_DURATION, ONLINE_GAME_DURATION, checkCollision, findCollider, findSafeSpawnPosition } from './gameShared';
+import { EGG_REACH, overlaps, touching } from '../../server/src/contact';
+import { clipStep, separate } from './bodyCollision';
 import { getGameSocket, getServerOffset } from '@/lib/socketBridge';
 import { TUNING, PERSONAS, PERSONA_SPEED, assignRoles, ramp, type BotTuning, type Role } from './botTactics';
 import type { Difficulty } from '@/store/gameStore';
@@ -539,7 +541,7 @@ export class GameScene extends Phaser.Scene {
     // Spawn players in a circle around the exact center of the map.
     const centerX = this.mapWidth / 2;
     const centerY = this.mapHeight / 2;
-    const spawnRadius = 80;
+    const spawnRadius = 96;
     // Snap each ring position to the nearest open spot so nobody ever starts inside a
     // bush/tree. Deterministic (same obstacle layout + algorithm) so MP clients agree.
     const spawnAt = (angle: number) =>
@@ -872,11 +874,13 @@ export class GameScene extends Phaser.Scene {
         this.ripple(elapsed);
         this.plains.update(elapsed, local,
           this.gsPlayers.filter(p => p === local || (p.isBot && this.agentAuthority)), this.gsPlayers);
+        this.resolveBodyContacts();
         this.tryQueuedPower();
         this.advanceMirage(holding);
         this.updateMovement(dt);
         this.updateBots(dt);
         this.applyKnockbacks(dt);
+        this.resolveBodyContacts();
         this.updateTagging();
         for (const copy of this.mirage?.copies ?? []) {
           const held = this.mirage!.owner.hasEgg;
@@ -897,6 +901,9 @@ export class GameScene extends Phaser.Scene {
     }
 
     const visible = this.mirage ? [...this.gsPlayers, ...this.mirage.copies.map(c => c.body)] : this.gsPlayers;
+    // Network prediction and interpolation can otherwise draw a runner through
+    // a stopped dino. Place the local player first and illusions last.
+    const drawn: Phaser.GameObjects.Container[] = [];
     visible.forEach(p => {
       const sprite = this.playerSprites[p.id];
       if (!sprite) return;
@@ -919,7 +926,11 @@ export class GameScene extends Phaser.Scene {
       const dx = tx - sprite.x;
       const dy = ty - sprite.y;
       sprite.setPosition(nx, ny);
-      sprite.setDepth(p.y);
+      if (sprite.visible) {
+        separate(sprite, drawn, this.bodyWall);
+        drawn.push(sprite);
+      }
+      sprite.setDepth(sprite.y);
 
       // Resolve by name so the cosmetic layers never change the animation target.
       const spr = sprite.getByName('dino') as Phaser.GameObjects.Sprite | null;
@@ -1003,10 +1014,6 @@ export class GameScene extends Phaser.Scene {
        */
       const nameTag = sprite.getByName('name') as Phaser.GameObjects.Text | null;
       const marker = sprite.getByName('marker') as Phaser.GameObjects.Text | null;
-      const overhead = (powered ? 16 : 0) + (p.hasEgg ? 12 : 0);
-      nameTag?.setY(-58 - overhead);
-      marker?.setY(-74 - overhead);
-      if (p.hasEgg) (sprite.getByName('badge') as Phaser.GameObjects.Container | null)?.setY(powered ? -16 : 0);
       const label = isSelf ? 'YOU' : this.nameOf(p);
       const css = this.colorToCss(markerColor);
       if (nameTag) {
@@ -1026,8 +1033,37 @@ export class GameScene extends Phaser.Scene {
 
     });
 
+    // Resolve labels after every sprite has its final screen position.
+    for (const sprite of drawn) this.placeLabel(sprite, drawn);
     this.cullProps();
     this.renderAgentTaunts();
+  }
+
+  private placeLabel(sprite: Phaser.GameObjects.Container, drawn: Phaser.GameObjects.Container[]) {
+    const name = sprite.getByName('name') as Phaser.GameObjects.Text;
+    const marker = sprite.getByName('marker') as Phaser.GameObjects.Text;
+    const egg = sprite.getByName('badge') as Phaser.GameObjects.Container | null;
+    const dino = sprite.getByName('dino') as Phaser.GameObjects.Sprite;
+    const crest = dino.texture.key.endsWith('_powered') ? 16 : 0;
+    const top = -58 - crest - (egg ? 12 : 0);
+    const width = name.displayWidth / 2;
+    const crowded = drawn.some(other => other !== sprite &&
+      Math.abs(other.x - sprite.x) < 34 + width &&
+      other.y < sprite.y - 30 && other.y > sprite.y + top - 50);
+    if (crowded) {
+      for (const side of [1, -1]) {
+        const x = side * (42 + width);
+        if (drawn.some(other => other !== sprite && Math.abs(other.y - sprite.y) < 55 &&
+          Math.abs(other.x - sprite.x - x) < 35 + width)) continue;
+        name.setPosition(x, -10);
+        marker.setVisible(false);
+        egg?.setPosition(x, 16);
+        return;
+      }
+    }
+    name.setPosition(0, top);
+    marker.setVisible(!crowded).setPosition(0, top - 16);
+    egg?.setPosition(0, -crest);
   }
 
   /** Hide static art outside the camera (plus a margin), show it again as it comes into view. */
@@ -2646,6 +2682,25 @@ export class GameScene extends Phaser.Scene {
     return;
   }
 
+  private bodyWall = (x: number, y: number) => !!this.getCollidingObject(x, y, PLAYER_SIZE);
+
+  private resolveBodyContacts() {
+    const bodies = this.visiblePlayers();
+    for (const p of bodies) {
+      // Only the controlling client can correct a simulation position.
+      if (this.isOnlineMp && p.id !== 'player' && !(p.isBot && this.agentAuthority)) continue;
+      separate(p, bodies, this.bodyWall);
+    }
+  }
+
+  private moveBody(p: Player, dx: number, dy: number) {
+    const bodies = this.visiblePlayers();
+    const x = p.x + clipStep(p, 'x', dx, bodies);
+    if (x !== p.x && !this.bodyWall(x, p.y)) p.x = x;
+    const y = p.y + clipStep(p, 'y', dy, bodies);
+    if (y !== p.y && !this.bodyWall(p.x, y)) p.y = y;
+  }
+
   private updateMovement(dt: number) {
     const human = this.gsPlayers.find(p => p.id === 'player');
     if (!human || this.spectating) return;
@@ -2722,8 +2777,7 @@ export class GameScene extends Phaser.Scene {
     for (let i = 0; i < steps; i++) {
       const sx = (vel.vx * dt) / steps;
       const sy = (vel.vy * dt) / steps;
-      if (!this.getCollidingObject(human.x + sx, human.y, PLAYER_SIZE)) human.x += sx;
-      if (!this.getCollidingObject(human.x, human.y + sy, PLAYER_SIZE)) human.y += sy;
+      this.moveBody(human, sx, sy);
     }
     this.playerVelocity[human.id] = vel;
 
@@ -3248,7 +3302,7 @@ export class GameScene extends Phaser.Scene {
     if (dist < 5) return;
     let ux = dx / dist, uy = dy / dist;
     if (player.isBot) {
-      // 1. Separation / Flocking Force (prevents bot stacking/orgy)
+      // 1. Spread pursuers out before they make contact.
       let sepX = 0, sepY = 0, sepCount = 0;
       this.gsPlayers.forEach(other => {
         if (other.id !== player.id && other.isBot && !other.hasEgg) {
@@ -3307,17 +3361,13 @@ export class GameScene extends Phaser.Scene {
     const sy = (ny - player.y) / steps;
     let moved = false;
     for (let i = 0; i < steps; i++) {
-      const txStep = player.x + sx;
-      const tyStep = player.y + sy;
-      if (!checkCollision(txStep, player.y, PLAYER_SIZE, this.gsObjects, this.mapWidth, this.mapHeight)) {
-        player.x = txStep;
-        moved = true;
-      }
-      if (!checkCollision(player.x, tyStep, PLAYER_SIZE, this.gsObjects, this.mapWidth, this.mapHeight)) {
-        player.y = tyStep;
-        moved = true;
-      }
+      const x = player.x, y = player.y;
+      this.moveBody(player, sx, sy);
+      if (player.x !== x || player.y !== y) moved = true;
     }
+    // A runner pressing against a body isn't stuck in terrain. Don't back
+    // away from a valid steal before the contact check at the end of the tick.
+    if (!moved && player.isBot && this.visiblePlayers().some(p => p !== player && touching(player, p))) return;
     if (!moved && player.isBot) {
       const len = dist || 1;
       const ux = (dx / len) * actualSpeed;
@@ -3335,9 +3385,9 @@ export class GameScene extends Phaser.Scene {
         [ux * 0.6, py * 0.6],
       ];
       for (const [ex, ey] of slideTries) {
-        if (!checkCollision(player.x + ex, player.y + ey, PLAYER_SIZE, this.gsObjects, this.mapWidth, this.mapHeight)) {
-          player.x += ex;
-          player.y += ey;
+        const x = player.x, y = player.y;
+        this.moveBody(player, ex, ey);
+        if (player.x !== x || player.y !== y) {
           moved = true;
           break;
         }
@@ -3364,14 +3414,14 @@ export class GameScene extends Phaser.Scene {
 
     const tryClaim = (p: Player) => {
       if(this.plains.stunned(p))return;
-      const tagDist = Math.max(TAG_DISTANCE, PLAYER_SIZE * 2.2) + this.plains.reach(p);
+      const reach = this.plains.reach(p);
       if (p.hasEgg) return;
       if (eggPos) {
-        if (Math.hypot(p.x - eggPos.x, p.y - eggPos.y) <= tagDist) this.claimEgg(p.id === 'player' ? this.localUserId : p.userId);
+        if (Math.hypot(p.x - eggPos.x, p.y - eggPos.y) <= EGG_REACH + reach) this.claimEgg(p.id === 'player' ? this.localUserId : p.userId);
         return;
       }
       if (!holder || holder.isInvincible || !canSteal) return;
-      if (Math.hypot(holder.x - p.x, holder.y - p.y) <= tagDist) this.claimEgg(p.id === 'player' ? this.localUserId : p.userId);
+      if (touching(holder, p, reach)) this.claimEgg(p.id === 'player' ? this.localUserId : p.userId);
     };
 
     const me = this.gsPlayers.find((p) => p.id === 'player');
@@ -3387,7 +3437,6 @@ export class GameScene extends Phaser.Scene {
 
     const store = useGameStore.getState();
     const now = Date.now();
-    const effectiveTagDistance = Math.max(TAG_DISTANCE, PLAYER_SIZE * 2.2);
 
     // 1) PICKUP — egg sits on the ground; first player within range grabs it.
     if (!this.gsPlayers.some((p) => p.hasEgg)) {
@@ -3395,7 +3444,7 @@ export class GameScene extends Phaser.Scene {
       if (eggPos) {
         for (const p of this.gsPlayers) {
           if(this.plains.stunned(p))continue;
-          if (Math.hypot(p.x - eggPos.x, p.y - eggPos.y) <= effectiveTagDistance + this.plains.reach(p)) {
+          if (Math.hypot(p.x - eggPos.x, p.y - eggPos.y) <= EGG_REACH + this.plains.reach(p)) {
             p.hasEgg = true;
             p.eggHoldCount = (p.eggHoldCount || 0) + 1;
             store.updatePlayer(p.id, { hasEgg: true, eggHoldCount: p.eggHoldCount });
@@ -3437,34 +3486,15 @@ export class GameScene extends Phaser.Scene {
       ) {
         continue;
       }
-      const dist = Math.hypot(holder.x - target.x, holder.y - target.y);
-      if (dist <= effectiveTagDistance + this.plains.reach(target)) {
+      if (touching(holder, target, this.plains.reach(target))) {
         // Knock the players apart so the new holder gets a moment of breathing room.
         const angle = Math.atan2(holder.y - target.y, holder.x - target.x);
         const cos = Math.cos(angle);
         const sin = Math.sin(angle);
         const pushHolder = holder.character.spriteId === 'mort' ? 25 : 50;
         const pullChallenger = 10;
-        let hx = holder.x + cos * pushHolder;
-        let hy = holder.y + sin * pushHolder;
-        if (checkCollision(hx, hy, PLAYER_SIZE, this.gsObjects, this.mapWidth, this.mapHeight)) {
-          hx = holder.x + cos * 70;
-          hy = holder.y + sin * 70;
-        }
-        let tx = target.x - cos * pullChallenger;
-        let ty = target.y - sin * pullChallenger;
-        if (checkCollision(tx, ty, PLAYER_SIZE, this.gsObjects, this.mapWidth, this.mapHeight)) {
-          tx = target.x;
-          ty = target.y;
-        }
-        if (!checkCollision(hx, hy, PLAYER_SIZE, this.gsObjects, this.mapWidth, this.mapHeight)) {
-          holder.x = hx;
-          holder.y = hy;
-        }
-        if (!checkCollision(tx, ty, PLAYER_SIZE, this.gsObjects, this.mapWidth, this.mapHeight)) {
-          target.x = tx;
-          target.y = ty;
-        }
+        this.moveBody(holder, cos * pushHolder, sin * pushHolder);
+        this.moveBody(target, -cos * pullChallenger, -sin * pullChallenger);
 
         // Hand off the egg.
         holder.hasEgg = false;
@@ -3713,8 +3743,11 @@ export class GameScene extends Phaser.Scene {
         this.dash = undefined;
         break;
       }
-      p.x = x;
-      p.y = y;
+      this.moveBody(p, dx * step, dy * step);
+      if (p.x !== x || p.y !== y) {
+        this.dash = undefined;
+        break;
+      }
       dash.travelled += step;
     }
     if (progress === 1 || !this.dash) {
@@ -3728,7 +3761,7 @@ export class GameScene extends Phaser.Scene {
     // Jump across obstacles, but never land inside one or beyond the treeline.
     for (let r = range; r >= 24; r -= 8) {
       const x = p.x + Math.cos(angle)*r, y = p.y + Math.sin(angle)*r;
-      if (this.getCollidingObject(x,y,PLAYER_SIZE)) continue;
+      if (this.bodyWall(x,y) || this.visiblePlayers().some(other => other !== p && overlaps({x,y}, other))) continue;
       this.spawnSparkBurst(p.x,p.y,0xffc93c,8,54,260);
       p.x = x; p.y = y;
       useGameStore.getState().updatePlayer(p.id, { x,y });
@@ -3775,8 +3808,8 @@ export class GameScene extends Phaser.Scene {
     }
     if (this.isOnlineMp && owner.id !== 'player' && !(owner.isBot && this.agentAuthority)) return;
     const target = owner.hasEgg ? null : holder ?? useGameStore.getState().eggPosition;
-    illusion.advance(age, !this.plains.stunned(owner),
-      (x,y) => !!this.getCollidingObject(x,y,PLAYER_SIZE), target);
+    illusion.advance(age, this.plains.stunned(owner) ? undefined : (dx, dy) => this.moveBody(owner, dx, dy),
+      this.bodyWall, target);
   }
 
   private activatePowerUp(player: Player) {
@@ -3961,8 +3994,7 @@ export class GameScene extends Phaser.Scene {
       const f = k.ms / BLAST_KNOCK_MS;
       const sx = k.vx * f * dt;
       const sy = k.vy * f * dt;
-      if (!this.getCollidingObject(p.x + sx, p.y, PLAYER_SIZE)) p.x += sx;
-      if (!this.getCollidingObject(p.x, p.y + sy, PLAYER_SIZE)) p.y += sy;
+      this.moveBody(p, sx, sy);
     }
   }
 

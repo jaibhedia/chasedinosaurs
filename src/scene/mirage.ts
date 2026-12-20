@@ -1,5 +1,6 @@
 import type { Player } from '@/store/gameStore';
 import type { Point } from '../../server/src/plains';
+import { BODY } from '../../server/src/contact';
 
 export type Split = Point & { angle: number; seed: number; started: number };
 type Runner = { body: Player; angle: number; vx: number; vy: number };
@@ -60,13 +61,12 @@ export class Mirage {
     this.tick = Math.floor(age / STEP);
   }
 
-  advance(age: number, controlsOwner: boolean, blocked: (x: number, y: number) => boolean, target?: Point | null) {
+  advance(age: number, moveOwner: ((dx: number, dy: number) => void) | undefined,
+    blocked: (x: number, y: number) => boolean, target?: Point | null) {
     while ((this.tick + 1) * STEP <= Math.min(age, this.owner.character.powerUp.duration)) {
       const ms = ++this.tick * STEP;
-      if (ms <= BURST && controlsOwner) {
-        const x = this.owner.x + Math.cos(this.split.angle) * 8;
-        const y = this.owner.y + Math.sin(this.split.angle) * 8;
-        if (!blocked(x,y)) { this.owner.x = x; this.owner.y = y; }
+      if (ms <= BURST && moveOwner) {
+        moveOwner(Math.cos(this.split.angle) * 8, Math.sin(this.split.angle) * 8);
       }
       if (target && !this.chasing) {
         this.flank = Math.atan2(target.y - this.owner.y, target.x - this.owner.x) + Math.PI / 2;
@@ -76,8 +76,10 @@ export class Mirage {
         let speed = ms <= BURST ? 800 : this.owner.character.speed * 108;
         if (target) {
           // Stay within tag range without stacking both sprites on the carrier.
-          const x = target.x + side * 32 * Math.cos(this.flank);
-          const y = target.y + side * 32 * Math.sin(this.flank);
+          const fx = Math.cos(this.flank), fy = Math.sin(this.flank);
+          const radius = BODY / Math.max(Math.abs(fx), Math.abs(fy));
+          const x = target.x + side * radius * fx;
+          const y = target.y + side * radius * fy;
           const aim = blocked(x, y) ? target : { x, y };
           const dx = aim.x - copy.body.x, dy = aim.y - copy.body.y;
           const distance = Math.hypot(dx, dy);

@@ -14,18 +14,20 @@
  */
 
 import { collect, consume, emptyField, enterGate, landmarks, MAGNET_REACH, ONLINE_SIZE, planPlains } from './plains';
+import { BODY, EGG_REACH, touching } from './contact';
 
 const { portals } = landmarks(ONLINE_SIZE.w, ONLINE_SIZE.h);
 /** Online match length. Must match ONLINE_GAME_DURATION in src/scene/gameShared.ts. */
 export const MATCH_SECONDS = 120;
 export const COUNTDOWN_MS = 3000;
-/** Client tag reach: max(TAG_DISTANCE, PLAYER_SIZE * 2.2) in gameShared.ts. */
-const TAG_REACH = 55;
 /**
  * Extra reach allowed for latency. Two players' last reports can each be a packet
  * (~33ms) old, at up to ~600px/s with a speed boost, plus network jitter.
  */
 const LATENCY_SLACK = 65;
+// Keep the previous 120px straight-line validation limit. The larger body
+// already accounts for some of the old centre-to-centre latency allowance.
+const CONTACT_SLACK = EGG_REACH + LATENCY_SLACK - BODY - 1;
 /** A fresh holder can't be robbed for this long (matches EGG_GRACE_MS). */
 const GRACE_MS = 1800;
 /** Minimum gap between two handoffs (matches TAG_COOLDOWN). */
@@ -130,18 +132,18 @@ export class Match {
     if (!me || now - me.t > STALE_MS) return null;
     const bag = this.field.bags[claimer];
     const magnet = bag?.active === 'magnet' && now - this.playAt < bag.until;
-    const reach = TAG_REACH + LATENCY_SLACK + (magnet ? MAGNET_REACH : 0);
+    const extra = magnet ? MAGNET_REACH : 0;
 
     if (this.holder === null) {
       // Every client derives the same spawn point, so the first claim tells us where it is.
       if (!this.egg && eggX !== null && eggY !== null) this.egg = { x: eggX, y: eggY };
       if (!this.egg) return null;
-      if (Math.hypot(me.x - this.egg.x, me.y - this.egg.y) > reach) return null;
+      if (Math.hypot(me.x - this.egg.x, me.y - this.egg.y) > EGG_REACH + LATENCY_SLACK + extra) return null;
     } else {
       if (now < this.graceUntil || now - this.lastTagAt < COOLDOWN_MS) return null;
       const h = this.positions.get(this.holder);
       if (!h || h.invincible) return null;
-      if (Math.hypot(me.x - h.x, me.y - h.y) > reach) return null;
+      if (!touching(me, h, CONTACT_SLACK + extra)) return null;
     }
 
     const prev = this.holder;
