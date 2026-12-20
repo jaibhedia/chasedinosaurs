@@ -31,6 +31,7 @@ import { botLine, matchRoast } from './botVoice';
 import { aiEnabled, getAiClient, AI_MODEL, aiProviderName } from './ai/provider';
 import { recentReceipts } from './ai/receipts';
 import { Match } from './match';
+import { createMetrics } from './metrics';
 import { BOARDS, flushLeaderboard, isVerified, leaderboard, leaderboardStore, loadLeaderboard, markVerified, recordMatch } from './leaderboard';
 import { rpContext, verifyProof, worldConfig, worldEnabled, WorldError } from './world';
 import { cleanName, uniqueName } from './names';
@@ -107,6 +108,7 @@ function newRoom(mapId: string, isPublic: boolean, host: LobbyPlayer, quick = fa
 
 /** In-memory room store, keyed by 6-char room code. */
 const rooms = new Map<string, Room>();
+const metrics = createMetrics();
 
 
 
@@ -135,6 +137,7 @@ function publicPlayers(room: Room): Array<LobbyPlayer & { host: boolean }> {
 function removePlayer(rc: string, room: Room, uid: string): void {
   room.players = room.players.filter((p) => p.user_id !== uid);
   if (room.players.length === 0) {
+    if (room.match) metrics.totals.abandoned++;
     if (room.endTimer) clearTimeout(room.endTimer);
     if (room.scoreTimer) clearInterval(room.scoreTimer);
     if (room.autoStart) clearTimeout(room.autoStart);
@@ -164,6 +167,7 @@ function startMatch(rc: string): void {
   room.started = true;
   room.serverStartTime = Date.now();
   room.match = new Match(room.serverStartTime);
+  metrics.totals.started++;
   if (room.endTimer) clearTimeout(room.endTimer);
   // A little after the buzzer, so the last claims in flight still land.
   room.endTimer = setTimeout(() => finishMatch(rc), room.match.endAt - Date.now() + 150);
@@ -185,6 +189,7 @@ function finishMatch(rc: string): void {
   const room = rooms.get(rc);
   if (!room?.match || room.match.ended) return;
   const result = room.match.finish();
+  metrics.totals.completed++;
   // The humans still in the room go on the all-time board; bots never do.
   recordMatch(result, room.players.map((p) => ({ userId: p.user_id, name: p.player_name })));
   room.match = null;
@@ -289,11 +294,20 @@ app.use(rateLimit({ windowMs: 60_000, max: 120, standardHeaders: true, legacyHea
 app.get('/', (_req, res) => {
   res.type('text/plain').send('chase socket ok');
 });
-/**
- * Liveness report, and the keepalive target. Render's free plan spins a service down
- * after ~15 minutes idle, so a cron can hit this every 10 minutes. Everything here is an
- * in-memory read, so it stays safe to hammer.
- */
+/** Process-wide counters and the last complete five-second performance window. */
+app.get('/metrics', (_req, res) => {
+  let activeMatches = 0, connectedPlayers = 0;
+  for (const room of rooms.values()) {
+    if (room.match) activeMatches++;
+    for (const player of room.players) if (player.connected) connectedPlayers++;
+  }
+  res.set('Cache-Control', 'no-store').json({
+    uptimeSec: process.uptime(), rooms: rooms.size, activeMatches,
+    connectedPlayers, sockets: io.engine.clientsCount, ...metrics.snapshot(),
+  });
+});
+
+/** Cheap liveness check independent of the metrics sampler. */
 app.get('/health', (_req, res) => {
   res.json({
     ok: true,
@@ -401,6 +415,7 @@ interface SocketData {
 io.on('connection', (socket: Socket<any, any, any, SocketData>) => {
   socket.data.userId = null;
   socket.data.roomCode = null;
+  metrics.observe(socket, () => !!socket.data.roomCode && !!rooms.get(socket.data.roomCode)?.match && !socket.data.spectating);
 
   socket.on('create-room', (data: any) => {
     if (rooms.size >= MAX_ROOMS) {
@@ -576,7 +591,7 @@ io.on('connection', (socket: Socket<any, any, any, SocketData>) => {
       return;
     }
     const t = room.graceTimers.get(data.userId);
-    if (t) { clearTimeout(t); room.graceTimers.delete(data.userId); }
+    if (t) { clearTimeout(t); room.graceTimers.delete(data.userId); metrics.totals.rejoins++; }
     player.connected = true;
     player.socket_id = socket.id;
     socket.data.userId = data.userId;
@@ -973,6 +988,7 @@ io.on('connection', (socket: Socket<any, any, any, SocketData>) => {
     if (!player || player.socket_id !== socket.id) return;
 
     player.connected = false;
+    metrics.totals.disconnects++;
     room.voiceUsers.delete(uid);
     // Let peers show a "reconnecting" indicator and tear down voice immediately.
     io.to(rc).emit('player-disconnected', { userId: uid, players: publicPlayers(room) });

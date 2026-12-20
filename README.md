@@ -122,11 +122,29 @@ npm run preview   # serve dist/ locally
   health check `/health`, region Frankfurt). Set `CORS_ORIGIN` to the site URL and the
   `AI_*` vars.
 
+## Performance monitoring
+
+`GET /metrics` on the Socket.IO server returns JSON. Poll every 5–15 seconds to
+record history. `/health` remains the liveness check. Counts are per server process
+and reset on restart.
+
+- Live: rooms, active matches, connected human seats (including lobbies) and all sockets.
+- Totals: starts, completions, rooms emptied mid-match, player disconnects and
+  successful rejoins during the grace period. `completionRate` excludes active matches.
+- `latest` (null for the first five seconds): CPU as a percent of one core, resident
+  memory, p99 event loop delay (10 ms sampling resolution) and incoming/outgoing
+  Engine.IO message and payload byte rates, excluding transport headers.
+- `latest.clients`: each visible multiplayer client contributes its most recent
+  five-second sample within 15 seconds. Includes FPS median and 10th percentile,
+  median and p95 round-trip ping, and the percentage of frames over 33.3 ms.
+  Missing observations are null. No names, room codes or socket IDs are exposed.
+
 ## Installable (PWA)
 
-The production build registers a service worker that precaches the whole game (code,
-sprites, tiles, audio, fonts), so once it's loaded it installs to the home screen and plays
-solo with no connection. New versions download in the background and offer an **Update**
+The first visit to character selection, a lobby or a match starts loading the engine
+and registering the offline cache. Installed apps also enable caching on launch.
+Once the production service worker finishes caching the game (code, sprites, tiles,
+audio, fonts), solo works with no connection. New versions download in the background and offer an **Update**
 button, never during a match. Android and desktop Chrome get an **Install app** button on
 the home screen; iOS Safari gets a one-time "Share → Add to Home Screen" hint.
 

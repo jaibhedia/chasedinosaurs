@@ -5,7 +5,9 @@ import { initializeGame } from '@/scene/gameEngine';
 export default function GameCanvas() {
   const containerRef = useRef<HTMLDivElement>(null);
   const teardownRef = useRef<(() => void) | undefined>(undefined);
-  const { selectedMap, gameMode, serverStartTime } = useGameStore();
+  const selectedMap = useGameStore(s => s.selectedMap);
+  const gameMode = useGameStore(s => s.gameMode);
+  const serverStartTime = useGameStore(s => s.serverStartTime);
 
   /**
    * Destroy the Phaser game synchronously on unmount. A plain useEffect cleanup runs

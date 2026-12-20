@@ -25,8 +25,8 @@ export default function VoiceChat() {
   const [showPeers, setShowPeers] = useState(false);
   const [, setVersion] = useState(0);
   const [reported, setReported] = useState<Set<string>>(new Set());
-  const players = useGameStore((s) => s.players);
-  const roomPlayers = useGameStore((s) => s.roomPlayers);
+  const players = useGameStore((s) => showPeers ? s.players : null);
+  const roomPlayers = useGameStore((s) => showPeers ? s.roomPlayers : null);
 
   // The server drops a player from voice after enough reports.
   useEffect(() => {
@@ -86,9 +86,9 @@ export default function VoiceChat() {
   };
 
   const nameOf = (peerId: string) => {
-    const inGame = players.find((p) => p.userId === peerId);
+    const inGame = players?.find((p) => p.userId === peerId);
     if (inGame) return inGame.character.name;
-    const lobby = roomPlayers.find((p: { user_id: string; player_name?: string }) => p.user_id === peerId);
+    const lobby = roomPlayers?.find((p: { user_id: string; player_name?: string }) => p.user_id === peerId);
     return lobby?.player_name ?? 'Player';
   };
 

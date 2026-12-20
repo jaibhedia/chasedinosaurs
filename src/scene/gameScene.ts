@@ -1,9 +1,10 @@
 import * as Phaser from 'phaser';
-import { useGameStore, Player, GameObject, AgentIntent, MinimapDot, ScoreRow } from '@/store/gameStore';
+import { useGameStore, useMinimap, Player, GameObject, AgentIntent, MinimapDot, ScoreRow } from '@/store/gameStore';
 import { characters } from '@/data/characters';
 import { SummerPlains, preloadPlains, terrain } from './summerPlains';
 import { drawItemEffect } from './itemEffects';
 import { Mirage, type Split } from './mirage';
+import { frameReporter } from './performance';
 import { Clearing, creekX } from './clearing';
 import { paintValley } from './landscape';
 import { ONLINE_SIZE, landmarks, pickupLanes, items } from '../../server/src/plains';
@@ -451,6 +452,8 @@ export class GameScene extends Phaser.Scene {
     this.botStuckAccum = {};
     this.lastAgentStateAt = 0;
     this.lastFrameAt = 0;
+    this.lastRoster = undefined;
+    this.reportFrame = frameReporter();
     this.lastAgentFrom = '';
     this.knock = {};
     this.dash = undefined;
@@ -790,7 +793,13 @@ export class GameScene extends Phaser.Scene {
     };
     // Any focus/visibility loss → drop every held key so nothing sticks.
     this.onWinBlur = () => { this.gsKeys = {}; resetTouchInput(); };
-    this.onWinVisibility = () => { if (document.hidden) { this.gsKeys = {}; resetTouchInput(); } };
+    this.onWinVisibility = () => {
+      if (document.hidden) {
+        this.gsKeys = {};
+        resetTouchInput();
+        this.reportFrame = frameReporter();
+      }
+    };
 
     window.addEventListener('keydown', this.onWinKeyDown);
     window.addEventListener('keyup', this.onWinKeyUp);
@@ -802,10 +811,13 @@ export class GameScene extends Phaser.Scene {
       if (this.onWinKeyUp) window.removeEventListener('keyup', this.onWinKeyUp);
       if (this.onWinBlur) window.removeEventListener('blur', this.onWinBlur);
       if (this.onWinVisibility) document.removeEventListener('visibilitychange', this.onWinVisibility);
+      useMinimap.setState(useMinimap.getInitialState());
       this.onWinKeyDown = this.onWinKeyUp = undefined;
       this.onWinBlur = this.onWinVisibility = undefined;
     });
   }
+
+  private reportFrame = frameReporter();
 
   update(_time: number, delta: number) {
     const dt = Math.min(delta / 1000, MAX_SIM_DELTA);
@@ -822,6 +834,7 @@ export class GameScene extends Phaser.Scene {
     }
     this.lastFrameAt = wall;
     if (this.isOnlineMp) this.updateMultiplayerNet(_time);
+    if (this.isOnlineMp && !this.spectating && this.currentPhase === 'playing') this.reportFrame(_time);
     // Promote ourselves if whoever was steering the bots has gone silent, so a host
     // dropping mid-match doesn't leave the agents frozen for everyone else.
     this.maybeTakeOverAgents(performance.now());
@@ -2160,11 +2173,13 @@ export class GameScene extends Phaser.Scene {
 
   // ===================== GAME LOGIC =====================
 
+  private lastRoster?: Player[];
   private syncPlayersFromStore() {
     if (this.gameMode !== 'multiplayer') return;
     if (useGameStore.getState().multiplayerHiddenFill) return;
     const storePlayers = useGameStore.getState().players;
-    if (!storePlayers || storePlayers.length === 0) return;
+    if (!storePlayers.length || storePlayers === this.lastRoster) return;
+    this.lastRoster = storePlayers;
 
     const existingById = new Map(this.gsPlayers.map((p) => [p.id, p]));
     const synced: Player[] = [];
@@ -2854,7 +2869,7 @@ export class GameScene extends Phaser.Scene {
     const egg = useGameStore.getState().eggPosition;
     dots.unshift(...this.plains.markers());
     if (egg) dots.push({ x: egg.x, y: egg.y, color: '#facc15', kind: 'egg' });
-    useGameStore.getState().setMinimap({ w: this.mapWidth, h: this.mapHeight, dots });
+    useMinimap.setState({ w: this.mapWidth, h: this.mapHeight, dots });
   }
 
   private updateBots(dt: number) {

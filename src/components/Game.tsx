@@ -11,22 +11,30 @@ import GameMenu from '@/components/GameMenu';
 import NetStats from '@/components/NetStats';
 import { CoachHints } from '@/components/CoachHints';
 import { startGamepad } from '@/lib/gamepadInput';
+import { useShallow } from 'zustand/react/shallow';
 
 export interface GameProps {
   onGameEnd: () => void;
 }
 
-export function Game({ onGameEnd }: GameProps) {
-  const { gamePhase, countdownTimer, players, userId, spectating } = useGameStore();
-  const endedRef = useRef(false);
+function PlayerControls() {
+  const power = useGameStore(useShallow(s => {
+    const p = s.players.find(player => player.id === 'player');
+    return {
+      powerUpReady: p?.powerUpReady ?? false,
+      powerUpActive: p?.powerUpActive ?? false,
+      powerUpCooldown: p?.powerUpCooldown ?? 0,
+      powerUpCooldownMax: p?.powerUpCooldownMax ?? 15000,
+    };
+  }));
+  return <MobileControls {...power} />;
+}
 
-  const currentPlayer = players.find(
-    (p) => p.userId === userId || (!p.isBot && players.length > 0)
-  );
-  const powerUpReady = currentPlayer?.powerUpReady ?? false;
-  const powerUpActive = currentPlayer?.powerUpActive ?? false;
-  const powerUpCooldown = currentPlayer?.powerUpCooldown ?? 0;
-  const powerUpCooldownMax = currentPlayer?.powerUpCooldownMax ?? 15000;
+export function Game({ onGameEnd }: GameProps) {
+  const gamePhase = useGameStore(s => s.gamePhase);
+  const countdownTimer = useGameStore(s => s.countdownTimer);
+  const spectating = useGameStore(s => s.spectating);
+  const endedRef = useRef(false);
 
   useEffect(() => {
     // Lock the page under the game on every screen size (it used to check the width once,
@@ -110,14 +118,7 @@ export function Game({ onGameEnd }: GameProps) {
         )}
       </AnimatePresence>
 
-      {!spectating && (
-        <MobileControls
-          powerUpReady={powerUpReady}
-          powerUpActive={powerUpActive}
-          powerUpCooldown={powerUpCooldown}
-          powerUpCooldownMax={powerUpCooldownMax}
-        />
-      )}
+      {!spectating && <PlayerControls />}
     </main>
   );
 }

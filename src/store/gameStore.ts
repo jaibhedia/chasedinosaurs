@@ -183,8 +183,6 @@ interface GameState {
   multiplayerHiddenFill: boolean;
   /** In-game menu open → freeze the simulation. */
   paused: boolean;
-  /** Throttled snapshot of world positions for the minimap (world dims + blips). */
-  minimap: { w: number; h: number; dots: MinimapDot[] };
   /** Live in-match leaderboard rows (unsorted). */
   scoreboard: ScoreRow[];
   /** Admin spectator: watching roomCode's matches without a seat (see /admin). */
@@ -214,7 +212,6 @@ interface GameState {
   setQuickPlay: (value: boolean) => void;
   setMultiplayerHiddenFill: (value: boolean) => void;
   setPaused: (value: boolean) => void;
-  setMinimap: (minimap: { w: number; h: number; dots: MinimapDot[] }) => void;
   setScoreboard: (rows: ScoreRow[]) => void;
   setSpectating: (value: boolean) => void;
   setSpectateFollow: (id: string | null) => void;
@@ -246,7 +243,6 @@ const initialState = {
   quickPlay: false,
   multiplayerHiddenFill: false,
   paused: false,
-  minimap: { w: 0, h: 0, dots: [] as MinimapDot[] },
   scoreboard: [] as ScoreRow[],
   spectating: false,
   spectateFollow: null as string | null,
@@ -265,10 +261,14 @@ const matchState = {
   winner: null as Player | null,
   gameMessage: '',
   paused: false,
-  minimap: { w: 0, h: 0, dots: [] as MinimapDot[] },
   scoreboard: [] as ScoreRow[],
   spectateFollow: null as string | null,
 };
+
+// World blips update at ~12Hz. Keep those notifications local to the minimap.
+export const useMinimap = create<{ w: number; h: number; dots: MinimapDot[] }>(() => ({
+  w: 0, h: 0, dots: [],
+}));
 
 export const useGameStore = create<GameState>((set, get) => ({
   ...initialState,
@@ -324,7 +324,6 @@ export const useGameStore = create<GameState>((set, get) => ({
   setQuickPlay: (value) => set({ quickPlay: value }),
   setMultiplayerHiddenFill: (value) => set({ multiplayerHiddenFill: value }),
   setPaused: (value) => set({ paused: value }),
-  setMinimap: (minimap) => set({ minimap }),
   setScoreboard: (scoreboard) => set({ scoreboard }),
   setSpectating: (value) => set({ spectating: value }),
   setSpectateFollow: (id) => set({ spectateFollow: id }),

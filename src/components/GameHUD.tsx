@@ -1,4 +1,5 @@
 import { motion } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import { Menu, Egg, Eye } from 'lucide-react';
 import { useGameStore } from '@/store/gameStore';
 import { Minimap } from '@/components/Minimap';
@@ -52,24 +53,42 @@ function SpectatorFollow() {
   );
 }
 
+function BotRow({ id }: { id: string }) {
+  const name = useGameStore(s => s.players.find(p => p.id === id)?.character.name);
+  const mode = useGameStore(s => s.players.find(p => p.id === id)?.aiIntent?.mode);
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <span className="px-heading truncate text-[9px] text-[#f4e7c3]">{name}</span>
+      <span className="px-heading shrink-0 text-[8px] uppercase"
+        style={{ color: mode ? MODE_COLOR[mode] ?? '#9fb0d8' : '#9fb0d8' }}>
+        {mode ? MODE_LABEL[mode] ?? mode : '…'}
+      </span>
+    </div>
+  );
+}
+
 export default function GameHUD() {
-  const { players, userId, timeRemaining, setPaused, spectating, gameMode, roomCode } = useGameStore();
+  const timeRemaining = useGameStore(s => s.timeRemaining);
+  const setPaused = useGameStore(s => s.setPaused);
+  const spectating = useGameStore(s => s.spectating);
+  const voiceShown = useGameStore(s => !s.spectating && s.gameMode === 'multiplayer' && !!s.roomCode && !!s.userId);
   // Single shared touch-device check — keeps the HUD in lockstep with MobileControls so
   // the desktop chrome and the touch controls can never render at the same time.
   const isMobile = useIsTouchDevice();
   const padConnected = useGamepadConnected();
 
-  const agents = players.filter((p) => p.isBot);
-  // Online, VoiceChat puts its control under the menu button on desktop (it shows under these
-  // same conditions), so the points board starts below it instead of on top of it.
-  const voiceShown = !spectating && gameMode === 'multiplayer' && !!roomCode && !!userId;
-
-  const currentPlayer = players.find(
-    (p) => p.userId === userId || (!p.isBot && players.length > 0)
-  );
-  const hasEgg = currentPlayer?.hasEgg ?? false;
-  const eggHolder = players.find((p) => p.hasEgg);
-  const eggOnGround = !eggHolder;
+  const agents = useGameStore(useShallow(s => isMobile ? [] : s.players.filter(p => p.isBot).map(p => p.id)));
+  const { hasEgg, holderName, powerName, powerStatus } = useGameStore(useShallow(s => {
+    const me = s.players.find(p => p.id === 'player');
+    return {
+      hasEgg: me?.hasEgg ?? false,
+      holderName: s.players.find(p => p.hasEgg)?.character.name,
+      powerName: me?.character.powerUp.name,
+      powerStatus: me?.powerUpActive ? 'Active' : me?.powerUpReady ? 'Ready'
+        : me?.powerUpCooldown ? `${Math.ceil(me.powerUpCooldown / 1000)}s` : 'Charging',
+    };
+  }));
+  const eggOnGround = !holderName;
 
   return (
     <>
@@ -99,7 +118,7 @@ export default function GameHUD() {
                   ? 'You have it!'
                   : eggOnGround
                     ? 'Grab the egg'
-                    : `Chase ${eggHolder?.character.name ?? 'them'}`}
+                    : `Chase ${holderName}`}
               </span>
             </div>
             )}
@@ -109,9 +128,7 @@ export default function GameHUD() {
               <div className="pointer-events-none flex flex-col px-chip hud-lite px-3 py-1">
                 <p className="px-heading text-[8px] tracking-wider text-[#f4e7c3]">{padConnected ? 'A POWER · X ITEM' : 'WASD · SPACE · E'}</p>
                 <span className="text-[#ffc93c] leading-none">
-                  {currentPlayer?.character.powerUp.name} · {currentPlayer?.powerUpActive ? 'Active'
-                    : currentPlayer?.powerUpReady ? 'Ready'
-                    : currentPlayer?.powerUpCooldown ? `${Math.ceil(currentPlayer.powerUpCooldown / 1000)}s` : 'Charging'}
+                  {powerName} · {powerStatus}
                 </span>
               </div>
             )}
@@ -154,20 +171,7 @@ export default function GameHUD() {
             <span className="px-heading text-[8px] uppercase tracking-[0.2em] text-[#9fb0d8]">Bots</span>
           </div>
           <div className="flex flex-col gap-1.5">
-            {agents.map((a) => {
-              const mode = a.aiIntent?.mode;
-              return (
-                <div key={a.id} className="flex items-center justify-between gap-2">
-                  <span className="px-heading truncate text-[9px] text-[#f4e7c3]">{a.character.name}</span>
-                  <span
-                    className="px-heading shrink-0 text-[8px] uppercase"
-                    style={{ color: mode ? MODE_COLOR[mode] ?? '#9fb0d8' : '#9fb0d8' }}
-                  >
-                    {mode ? MODE_LABEL[mode] ?? mode : '…'}
-                  </span>
-                </div>
-              );
-            })}
+            {agents.map(id => <BotRow key={id} id={id} />)}
           </div>
         </div>
       )}

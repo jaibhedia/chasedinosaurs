@@ -67,6 +67,8 @@ export function Privacy() {
         <li>
           <strong className="text-[#FFC93C]">In-match data.</strong> Your position, movement and power-up use are
           relayed live to the other players in your room so the game stays in sync. None of it is stored after the match.
+          During online play we also sample frame rate, slow frames and network latency to diagnose lag.
+          The server keeps recent samples in memory and reports only aggregate statistics.
         </li>
         <li>
           <strong className="text-[#FFC93C]">On-device storage.</strong> We keep a randomly generated player ID and

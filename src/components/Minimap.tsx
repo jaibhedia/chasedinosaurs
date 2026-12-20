@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { useGameStore, type GameObject } from '@/store/gameStore';
+import { memo, useMemo } from 'react';
+import { useGameStore, useMinimap, type GameObject } from '@/store/gameStore';
 import { creek, creekX, contours } from '@/scene/clearing';
 
 /**
@@ -54,8 +54,8 @@ function bakeObstacles(objects: GameObject[], mapW: number, mapH: number, W: num
  * (fed ~12Hz by the scene) so it re-renders independently of the rest of the HUD.
  * DOM/SVG — always on top of the canvas, no Phaser camera-zoom math.
  */
-export function Minimap({ isMobile = false }: { isMobile?: boolean }) {
-  const minimap = useGameStore((s) => s.minimap);
+export const Minimap = memo(function Minimap({ isMobile = false }: { isMobile?: boolean }) {
+  const minimap = useMinimap();
   const gameObjects = useGameStore((s) => s.gameObjects);
 
   // Compact on touch so it tucks into the top-right and never collides with the joystick
@@ -141,4 +141,4 @@ export function Minimap({ isMobile = false }: { isMobile?: boolean }) {
       </svg>
     </div>
   );
-}
+});

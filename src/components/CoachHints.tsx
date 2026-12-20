@@ -21,11 +21,13 @@ function coachedSoFar(): number {
 export function CoachHints() {
   const gameMode = useGameStore((s) => s.gameMode);
   const gamePhase = useGameStore((s) => s.gamePhase);
-  const players = useGameStore((s) => s.players);
-  const timeRemaining = useGameStore((s) => s.timeRemaining);
   const touch = useIsTouchDevice();
   const event = usePlainsHud(s => !!s.banner || s.showIntro);
   const [enabled] = useState(() => gameMode === 'single-player' && coachedSoFar() < COACHED_MATCHES);
+  const hasEgg = useGameStore(s => enabled && s.players.find(p => p.id === 'player')?.hasEgg);
+  const held = useGameStore(s => enabled && s.players.some(p => p.hasEgg));
+  const ready = useGameStore(s => enabled && s.players.find(p => p.id === 'player')?.powerUpReady);
+  const final = useGameStore(s => enabled && s.timeRemaining > 0 && s.timeRemaining <= 10);
   const shown = useRef(new Set<string>());
   const [hint, setHint] = useState<{ key: string; text: string } | null>(null);
   const counted = useRef(false);
@@ -46,17 +48,15 @@ export function CoachHints() {
 
   useEffect(() => {
     if (!enabled || gamePhase !== 'playing' || hint || event) return;
-    const me = players.find((p) => p.id === 'player');
-    if (!me) return;
-    const holder = players.find((p) => p.hasEgg);
+    if (hasEgg === undefined) return;
     const candidates: Array<[string, boolean, string]> = [
-      ['egg', !holder, 'Run to the golden egg! Follow the yellow arrow.'],
-      ['have', !!me.hasEgg, 'You have it! Keep away until the timer hits zero.'],
+      ['egg', !held, 'Run to the golden egg! Follow the yellow arrow.'],
+      ['have', hasEgg, 'You have it! Keep away until the timer hits zero.'],
       // No name: the egg can change hands while the hint is up, and a named one then
       // contradicts the "CHASE <name>" chip in the HUD.
-      ['chase', !!holder && !me.hasEgg, 'Catch whoever has the egg to steal it.'],
-      ['power', !!me.powerUpReady, touch ? 'Your power is ready: tap the ⚡ button.' : 'Your power is ready: press SPACE.'],
-      ['final', timeRemaining > 0 && timeRemaining <= 10, 'Ten seconds! Hold the egg at zero to win.'],
+      ['chase', held && !hasEgg, 'Catch whoever has the egg to steal it.'],
+      ['power', !!ready, touch ? 'Your power is ready: tap the ⚡ button.' : 'Your power is ready: press SPACE.'],
+      ['final', final, 'Ten seconds! Hold the egg at zero to win.'],
     ];
     for (const [key, when, text] of candidates) {
       if (when && !shown.current.has(key)) {
@@ -65,7 +65,7 @@ export function CoachHints() {
         break;
       }
     }
-  }, [enabled, gamePhase, players, timeRemaining, hint, touch, event]);
+  }, [enabled, gamePhase, hasEgg, held, ready, final, hint, touch, event]);
 
   if (event) return null;
 

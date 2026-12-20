@@ -73,7 +73,11 @@ export default defineConfig({
       output: {
         // Phaser is most of the bundle and changes rarely; its own chunk means a
         // menu-only update doesn't make returning players re-download it.
-        manualChunks: { phaser: ['phaser'] },
+        // Leave shared CommonJS helpers in the entry graph, or the menu imports Phaser.
+        manualChunks(id) {
+          if (id.includes('commonjsHelpers.js')) return 'interop';
+          if (id.includes('/node_modules/phaser/')) return 'phaser';
+        },
       },
     },
     chunkSizeWarningLimit: 1600,
