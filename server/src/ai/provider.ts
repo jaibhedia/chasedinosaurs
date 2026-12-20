@@ -9,26 +9,17 @@
  *   AI_API_KEY    key for that endpoint
  *   AI_MODEL      model id
  *
- * If those are unset we fall back to the 0G Compute Router variables the project
- * already used (OG_ROUTER_BASE_URL / OG_ROUTER_API_KEY / OG_MODEL), so existing
- * deployments keep working untouched.
- *
- * Why this exists: the demo cannot depend on one provider's testnet credits staying
- * alive. Swapping providers must be an env change made in under a minute, including
- * on submission morning.
- *
- * SECURITY: the key is *funded* and lives only in the server env. Never prefixed
- * NEXT_PUBLIC_, never shipped to the browser.
+ * Without a server-side key and model the client uses local banter.
  */
 import OpenAI from 'openai';
 
-const baseURL = process.env.AI_BASE_URL || process.env.OG_ROUTER_BASE_URL || undefined;
-const apiKey = process.env.AI_API_KEY || process.env.OG_ROUTER_API_KEY || '';
+const baseURL = process.env.AI_BASE_URL || undefined;
+const apiKey = process.env.AI_API_KEY || '';
 
 /** Chat model id. Required for live inference. */
-export const AI_MODEL = process.env.AI_MODEL || process.env.OG_MODEL || '';
+export const AI_MODEL = process.env.AI_MODEL || '';
 
-/** True only when the server can actually reach a model. */
+/** Whether a provider is configured. Requests can still fail or time out. */
 export const aiEnabled = Boolean(apiKey && AI_MODEL);
 
 const host = (() => {
@@ -39,23 +30,7 @@ const host = (() => {
   }
 })();
 
-/**
- * Served by 0G Compute: the Router (router-api.0g.ai) or a provider reached directly
- * (*.integratenetwork.work). Both give a request id for every response.
- */
-export const aiOnZeroG = host.includes('0g.ai') || host.includes('integratenetwork');
-
-/**
- * Human-readable provider name, shown in /health and the in-game AI pill.
- * Derived from the endpoint host so the HUD never claims the wrong vendor.
- */
-export const aiProviderName: string =
-  process.env.AI_PROVIDER_NAME ||
-  (() => {
-    if (!baseURL) return 'OpenAI';
-    if (aiOnZeroG) return '0G Compute';
-    return host || 'custom';
-  })();
+export const aiProviderName = process.env.AI_PROVIDER_NAME || (baseURL ? host || 'custom' : 'OpenAI');
 
 let client: OpenAI | null = null;
 
@@ -67,10 +42,7 @@ export function getAiClient(): OpenAI | null {
 }
 
 if (!aiEnabled) {
-  console.warn(
-    '[ai] No LLM provider configured (need AI_API_KEY + AI_MODEL, or the OG_ROUTER_* ' +
-      'equivalents). Agents will use scripted fallback and report "AI offline".',
-  );
+  console.log('[ai] Using local banter. Set AI_API_KEY and AI_MODEL to enable generated lines.');
 } else {
   console.log(`[ai] Provider ready → ${aiProviderName} (model: ${AI_MODEL})`);
 }

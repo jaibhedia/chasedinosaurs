@@ -81,9 +81,9 @@ export function Privacy() {
           find each other to connect. You can mute any player at any time.
         </li>
         <li>
-          <strong className="text-[#FFC93C]">Bot banter.</strong> To make the bots talk, our server sends an
-          anonymous snapshot of the match (positions and who holds the egg, no names or IDs) to an AI text provider.
-          Nothing about you personally is included.
+          <strong className="text-[#FFC93C]">Bot banter.</strong> When generated banter is enabled, our server sends
+          game events and dinosaur names to a text provider. For the post-match joke it sends display names,
+          match stats and the winner. Otherwise the game uses built-in lines.
         </li>
         <li>
           <strong className="text-[#FFC93C]">Analytics.</strong> On the website we use cookieless, aggregated

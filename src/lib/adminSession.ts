@@ -1,6 +1,6 @@
 /**
- * Admin sign-in for the spectator view. Identity is an allowlisted email for now (a wallet
- * address once the Web3 layer is back) plus the server's passcode. Held in memory only,
+ * Admin sign-in for the spectator view uses an allowlisted email
+ * plus the server's passcode. Held in memory only,
  * never in storage, and replayed after a reconnect so a spectator survives a network blip.
  */
 import type { Socket } from 'socket.io-client';

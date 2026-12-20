@@ -140,11 +140,10 @@ work. It's the same bundle with `base: './'`.
 
 ### How it works now
 
-Every 5 s, one client sends a snapshot to `agent-tick`. The server makes **one** LLM call,
-which returns a mode (`hunt | intercept | guard | roam | flee`), a persona and a taunt for each
-bot. The client then steers every frame based on that intent. The provider layer
-(`server/src/ai/provider.ts`) is already vendor-neutral: any OpenAI-compatible endpoint works,
-configured by three env vars.
+Bot tactics run locally in `src/scene/botTactics.ts`. One client steers the bots in
+an online match. An optional OpenAI-compatible provider writes event-driven banter
+and a line for the results screen. Without a key, or if a request fails, the game
+uses local lines. No mode requires a model.
 
 ### What to change
 

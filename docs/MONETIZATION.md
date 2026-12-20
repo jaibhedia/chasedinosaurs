@@ -82,7 +82,6 @@ Each platform has its own rules, and they decide this:
 - **Webhooks grant items, the client never does.** Each payment webhook is checked
   (signature), recorded in `purchases` once (idempotent), then grants the items. A refund
   webhook takes them back.
-- The crypto wallet on the Support page stays as donations only.
 
 ## 6. Legal and admin
 

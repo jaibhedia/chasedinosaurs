@@ -1,44 +1,10 @@
-import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { ArrowLeft, Check, Copy, CreditCard, Heart, Send, Twitter, Wallet } from 'lucide-react';
+import { ArrowLeft, CreditCard, Heart, Send, Twitter } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { usePageTitle } from '@/hooks/usePageTitle';
 import { isNativeApp } from '@/lib/platform';
 import { SITE } from '@/config';
-import { copyText } from '@/lib/clipboard';
-
-function WalletCard() {
-  const [copied, setCopied] = useState<'yes' | 'failed' | null>(null);
-  const address = SITE.donate.evm;
-
-  const onCopy = async () => {
-    setCopied((await copyText(address)) ? 'yes' : 'failed');
-    setTimeout(() => setCopied(null), 2000);
-  };
-
-  return (
-    <div className="pixel-panel p-4 md:p-6 short:p-3 flex flex-col text-left">
-      <div className="flex items-center gap-2 mb-2 short:mb-1">
-        <Wallet className="w-5 h-5 text-[#ffc93c] shrink-0" />
-        <h2 className="pixel-font text-sm md:text-base short:text-xs text-white">Crypto</h2>
-      </div>
-      <p className="text-[#f4e7c3] text-sm md:text-base short:text-xs mb-3 short:mb-2">
-        Send any amount to this wallet (EVM address). Check the address and network before you send.
-      </p>
-      <code
-        className="block bg-[#4d2813] pixel-border px-3 py-2 short:py-1.5 text-[#ffc93c] text-xs md:text-sm break-all select-all font-mono"
-        data-testid="support-address"
-      >
-        {address}
-      </code>
-      <Button variant="game" size="lg" className="w-full mt-3 short:mt-2" onClick={onCopy} data-testid="support-copy">
-        {copied === 'yes' ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}
-        {copied === 'yes' ? 'Copied!' : copied === 'failed' ? 'Press and hold to copy' : 'Copy address'}
-      </Button>
-    </div>
-  );
-}
 
 function OtherWaysCard({ native }: { native: boolean }) {
   return (
@@ -77,11 +43,6 @@ function OtherWaysCard({ native }: { native: boolean }) {
   );
 }
 
-/**
- * Support the game. The crypto wallet shows on the web and the PWA only: the App Store
- * and Google Play don't allow taking donations outside their own payment systems (unless
- * you're a registered nonprofit), so the store apps just offer the DM links.
- */
 export default function Support() {
   const navigate = useNavigate();
   const native = isNativeApp();
@@ -110,9 +71,8 @@ export default function Support() {
           initial={{ y: 30, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           transition={{ delay: 0.15, duration: 0.4 }}
-          className={`grid gap-3 md:gap-5 ${native ? 'max-w-md mx-auto' : 'grid-cols-1 sm:grid-cols-2 short:grid-cols-2'}`}
+          className="max-w-md mx-auto"
         >
-          {!native && <WalletCard />}
           <OtherWaysCard native={native} />
         </motion.div>
 

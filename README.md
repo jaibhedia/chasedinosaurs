@@ -39,8 +39,6 @@ after it is new.
   - Xbox controller support on PC
   - The phone stick on either side
   - Settings → Controls for keyboard and mouse, controller and phone, with a live check
-  - Verified humans only on the all-time board, one row per person, with World ID
-  - The bots' AI on the 0G Compute Router, with a receipt for every line
   - Player names: pick one, and it shows in rooms, over your dino, on the boards and results
   - A controller in every menu: D-pad to move, A to press, B to go back
 - Docs:
@@ -86,7 +84,7 @@ npm run server:dev
 npm run dev
 ```
 
-Open http://localhost:5173. Solo works without the server (the bots just don't talk);
+Open http://localhost:5173. Solo works without the server, including local bot banter;
 multiplayer needs it.
 
 To test two players, use two browser profiles (or one normal and one private window).
@@ -106,7 +104,8 @@ Two tabs in the same profile share a player id.
 | Var | |
 |---|---|
 | `CORS_ORIGIN` | Comma-separated allowed origins. Required in production. |
-| `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | Any OpenAI-compatible endpoint. Gives the bots their personality and taunts. Without it the bots still play, silently. **Secret; server only.** |
+| `AI_API_KEY`, `AI_MODEL` | Optional generated taunts and results. All modes work with local bot tactics and scripted lines without these. **Secret; server only.** |
+| `AI_BASE_URL` | Optional alternative OpenAI-compatible endpoint, including `/v1`. Defaults to OpenAI. |
 
 ## Build and deploy
 
@@ -119,8 +118,7 @@ npm run preview   # serve dist/ locally
   `dist/`, and rewrites unknown paths to `index.html` so deep links like `/join/ABC123`
   work. Set `VITE_SOCKET_URL` in the project env if the server isn't at the default URL.
 - **Server → Render.** [`render.yaml`](render.yaml) is a Blueprint (`rootDir: server`,
-  health check `/health`, region Frankfurt). Set `CORS_ORIGIN` to the site URL and the
-  `AI_*` vars.
+  health check `/health`, region Frankfurt). Set `CORS_ORIGIN` to the site URL.
 
 ## Performance monitoring
 
