@@ -17,14 +17,8 @@ import { touchInput, resetTouchInput } from '@/lib/touchInput';
 import { matchPoints } from '@/lib/scoring';
 import { rosterName } from '@/lib/playerName';
 
-const CHAR_SPRITES: Record<string, { name: string }> = {
-  doux: { name: 'doux' },
-  mort: { name: 'mort' },
-  tard: { name: 'tard' },
-  vita: { name: 'vita' },
-};
-
 const SPRITE_SCALE = 4;
+const DINO_SHEETS = ['doux', 'mort', 'tard', 'vita'].flatMap(id => [id, `${id}_powered`]);
 /** At most one bot line this often, and each bot at most once per BOT_VOICE_EACH_MS. */
 const BOT_VOICE_GAP_MS = 3500;
 const BOT_VOICE_EACH_MS = 7000;
@@ -288,7 +282,7 @@ export class GameScene extends Phaser.Scene {
   private camTargetY = 0;
   private camLeadX = 0;
   private camLeadY = 0;
-  private powerUpAuras: Record<string, Phaser.GameObjects.Arc> = {};
+  private remoteFormUntil = new Map<string, number>();
   /** Bot movement: detect stuck and recover. */
   private botStuckAccum: Record<string, { x: number; y: number; t: number }> = {};
   /** Solo difficulty; online fill-bots always play 'easy'. */
@@ -322,8 +316,8 @@ export class GameScene extends Phaser.Scene {
     this.load.spritesheet(TS_ENVIRO, `${base}assets/maps/FreeEnviro_Sheet_16px.png`, {
       frameWidth: SRC_TILE, frameHeight: SRC_TILE,
     });
-    for (const [id, cfg] of Object.entries(CHAR_SPRITES)) {
-      this.load.spritesheet(`dino_${id}`, `${base}assets/characters/dino_${cfg.name}.png`, {
+    for (const id of DINO_SHEETS) {
+      this.load.spritesheet(`dino_${id}`, `${base}assets/characters/dino_${id}.png`, {
         frameWidth: 24,
         frameHeight: 24,
       });
@@ -457,6 +451,7 @@ export class GameScene extends Phaser.Scene {
     this.lastAgentFrom = '';
     this.knock = {};
     this.dash = undefined;
+    this.remoteFormUntil.clear();
     this.shieldWithEgg = {};
     this.tagBackBlock = null;
     this.lastTagTime = 0;
@@ -899,8 +894,7 @@ export class GameScene extends Phaser.Scene {
       sprite.setPosition(nx, ny);
       sprite.setDepth(p.y);
 
-      // By name, not index: a power aura is inserted behind the dino, which shifted the
-      // indices and froze the dino's facing and animation for as long as the power ran.
+      // Resolve by name so the cosmetic layers never change the animation target.
       const spr = sprite.getByName('dino') as Phaser.GameObjects.Sprite | null;
       if (!spr) return;
 
@@ -930,7 +924,9 @@ export class GameScene extends Phaser.Scene {
           if (phase) wake.fillRect(side * (17 + phase * 3), 17 - phase * (6 - phase), 3, 3);
         }
       }
-      const sid = this.getSpriteId(p);
+      const base = this.getSpriteId(p);
+      const powered = p.powerUpActive || p.isInvincible || (this.remoteFormUntil.get(p.id) ?? 0) > this.time.now;
+      const sid = powered ? `${base}_powered` : base;
 
       // Humans face where they're heading: the local player's input velocity, a peer's
       // reported one. Bots set their facing as they steer (moveTowards) or from the
@@ -950,9 +946,9 @@ export class GameScene extends Phaser.Scene {
         spr.play(`idle_${sid}_anim`, true);
       }
 
-      // Tint changes are cheap but not free, and `hasEgg` flips at most a handful of
-      // times a round — so track the applied value rather than reasserting every frame.
-      const wantTint = p.hasEgg;
+      this.drawNativeForm(sprite, spr, powered ? base : undefined, moving && !frozen);
+      // The egg badge stays visible; don't turn the electric-blue form green.
+      const wantTint = p.hasEgg && !powered;
       if (this.spriteTinted[p.id] !== wantTint) {
         if (wantTint) spr.setTint(0xfacc15);
         else spr.clearTint();
@@ -976,6 +972,10 @@ export class GameScene extends Phaser.Scene {
        */
       const nameTag = sprite.getByName('name') as Phaser.GameObjects.Text | null;
       const marker = sprite.getByName('marker') as Phaser.GameObjects.Text | null;
+      const overhead = (powered ? 16 : 0) + (p.hasEgg ? 12 : 0);
+      nameTag?.setY(-58 - overhead);
+      marker?.setY(-74 - overhead);
+      if (p.hasEgg) (sprite.getByName('badge') as Phaser.GameObjects.Container | null)?.setY(powered ? -16 : 0);
       const label = isSelf ? 'YOU' : this.nameOf(p);
       const css = this.colorToCss(markerColor);
       if (nameTag) {
@@ -993,8 +993,6 @@ export class GameScene extends Phaser.Scene {
       const bob = moving ? Math.sin(this.time.now * 0.012) * 1.5 : 0;
       spr.y = -12 + bob;
 
-      // Shielded dinos dim a little; the green bubble around them says the rest.
-      sprite.setAlpha(p.isInvincible ? 0.85 : 1);
     });
 
     this.cullProps();
@@ -1802,7 +1800,7 @@ export class GameScene extends Phaser.Scene {
   // ===================== ANIMATIONS =====================
 
   private registerAnimations() {
-    for (const id of Object.keys(CHAR_SPRITES)) {
+    for (const id of DINO_SHEETS) {
       const idleKey = `idle_${id}_anim`;
       const runKey = `run_${id}_anim`;
 
@@ -1821,7 +1819,7 @@ export class GameScene extends Phaser.Scene {
           key: runKey,
           // DinoSprites sheet: run frames 4..9
           frames: this.anims.generateFrameNumbers(`dino_${id}`, { start: 4, end: 9 }),
-          frameRate: 12,
+          frameRate: id === 'doux_powered' ? 19 : 12,
           repeat: -1,
         });
       }
@@ -1829,7 +1827,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private setDinoTextureFilter() {
-    for (const id of Object.keys(CHAR_SPRITES)) {
+    for (const id of DINO_SHEETS) {
       const tex = this.textures.get(`dino_${id}`);
       if (tex) {
         tex.setFilter(Phaser.Textures.FilterMode.NEAREST);
@@ -1990,6 +1988,7 @@ export class GameScene extends Phaser.Scene {
     const shadow = this.add.ellipse(0, 22, 50, 16, 0x000000, 0.3);
     container.add(shadow);
     container.add(this.add.graphics().setName('item-fx'));
+    container.add(this.add.graphics().setName('native-fx'));
 
     const spr = this.add.sprite(0, -16, `dino_${sid}`, 0).setName('dino');
     spr.setScale(SPRITE_SCALE);
@@ -2022,7 +2021,7 @@ export class GameScene extends Phaser.Scene {
       const eggShadow = this.add.ellipse(0, -39, 16, 6, 0x000000, 0.25);
       const eggBody = this.add.ellipse(0, -47, 14, 18, 0xfacc15).setStrokeStyle(2, 0x7a5b16, 1);
       const eggGlint = this.add.ellipse(-2.5, -51, 4, 6, 0xfffbeb, 0.7);
-      container.add([eggShadow, eggBody, eggGlint]);
+      container.add(this.add.container(0, 0, [eggShadow, eggBody, eggGlint]).setName('badge'));
     }
 
     container.setDepth(p.y);
@@ -2442,7 +2441,10 @@ export class GameScene extends Phaser.Scene {
    */
   private applyRemoteFlags(id: string, gp: Player | undefined, isInvincible: unknown) {
     const patch: Partial<Player> = {};
-    if (typeof isInvincible === 'boolean' && gp && gp.isInvincible !== isInvincible) patch.isInvincible = isInvincible;
+    if (typeof isInvincible === 'boolean' && gp && gp.isInvincible !== isInvincible) {
+      patch.isInvincible = isInvincible;
+      if (!isInvincible && gp.character.powerUp.type === 'shield') this.remoteFormUntil.delete(id);
+    }
     if (Object.keys(patch).length === 0) return;
     Object.assign(gp as Player, patch);
     useGameStore.getState().updatePlayer(id, patch);
@@ -3457,45 +3459,50 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  private attachPowerAura(playerId: string, color: number, radius = 28) {
-    this.removePowerAura(playerId);
-    const sprite = this.playerSprites[playerId];
-    if (!sprite) return;
-    const aura = this.add
-      .circle(0, -12, radius, color, 0.22)
-      .setStrokeStyle(3, color, 0.85);
-    sprite.addAt(aura, 1);
-    this.tweens.add({
-      targets: aura,
-      scale: { from: 0.9, to: 1.12 },
-      alpha: { from: 0.45, to: 0.15 },
-      duration: 420,
-      yoyo: true,
-      repeat: -1,
-      ease: 'Sine.InOut',
-    });
-    this.powerUpAuras[playerId] = aura;
-  }
-
-  private removePowerAura(playerId: string) {
-    const aura = this.powerUpAuras[playerId];
-    if (!aura) return;
-    aura.destroy();
-    delete this.powerUpAuras[playerId];
-  }
-
-  private spawnSpeedGhost(player: Player, color: number) {
-    const ghost = this.add
-      .circle(player.x, player.y - 12, 14, color, 0.3)
-      .setDepth(player.y - 1);
-    this.tweens.add({
-      targets: ghost,
-      alpha: 0,
-      scale: 1.7,
-      duration: 220,
-      ease: 'Quad.Out',
-      onComplete: () => ghost.destroy(),
-    });
+  private drawNativeForm(body: Phaser.GameObjects.Container, spr: Phaser.GameObjects.Sprite,
+    form: string | undefined, moving: boolean) {
+    const fx = body.getByName('native-fx') as Phaser.GameObjects.Graphics;
+    fx.clear();
+    if (!form) return;
+    const tick = Math.floor(this.time.now / 65);
+    const back = spr.flipX ? 1 : -1;
+    if (form === 'doux') {
+      // Lightning forks stream from the crest and flank, even at idle.
+      for (let i = 0; i < 3; i++) {
+        const y = -37 + i * 21;
+        for (let k = 0; k < 9; k++) {
+          const x = back * (22 + k * (moving ? 6 : 3));
+          const offset = ((tick + k + i * 2) % 5 - 2) * 2;
+          fx.fillStyle(0x1680ff, 0.65).fillRect(x - 4, y + offset - 2, 9, 7);
+          fx.fillStyle(0xbaffff).fillRect(x - 3, y + offset, 7, 3);
+        }
+      }
+    } else if (form === 'mort') {
+      for (let i = 0; i < 10; i++) {
+        const rise = (tick * 7 + i * 19) % 68;
+        fx.fillStyle(i % 2 ? 0xff7a27 : 0xffda55, 1 - rise / 85)
+          .fillRect(back * (24 + (i * 13) % 23), 10 - rise, 4, 8);
+      }
+    } else if (form === 'tard') {
+      // Faceted guard, with a glint moving around its perimeter.
+      for (let i = 0; i < 8; i++) {
+        const a = i * Math.PI / 4;
+        const lit = tick % 8 === i;
+        const x = Math.round(Math.cos(a) * 43), y = Math.round(Math.sin(a) * 43) - 12;
+        fx.fillStyle(lit ? 0xffee9a : 0x66fbbc, 0.85)
+          .fillRect(x - 5, y - 2, 10, 5).fillRect(x - 2, y - 5, 5, 11);
+      }
+    }
+    if ((form !== 'vita' && !(form === 'doux' && moving)) || fx.getData('echo') === tick) return;
+    fx.setData('echo', tick);
+    const split = form === 'vita';
+    for (const side of split ? [-1, 1] : [0]) {
+      const echo = this.add.image(body.x, body.y - 16, spr.texture.key, spr.frame.name)
+        .setScale(SPRITE_SCALE).setFlipX(spr.flipX).setDepth(body.depth - 1)
+        .setAlpha(split ? 0.55 : 0.32).setTint(split ? 0xe0b3ff : 0x77eaff);
+      this.tweens.add({targets: echo, x: echo.x + side * 38, alpha: 0,
+        duration: split ? 155 : 125, onComplete: () => echo.destroy()});
+    }
   }
 
   private spawnPowerLabel(player: Player, text: string, color: string) {
@@ -3713,7 +3720,6 @@ export class GameScene extends Phaser.Scene {
 
     switch (pu.type) {
       case 'speed-boost':
-        this.attachPowerAura(player.id, 0x38bdf8);
         player.speedBoostActive = true;
         // Kick the current velocity straight to boosted speed, so the burst is felt on
         // the frame you press it rather than ramping in over the next few.
@@ -3721,17 +3727,6 @@ export class GameScene extends Phaser.Scene {
           const v = this.playerVelocity['player'];
           if (v) { v.vx *= SPEED_BOOST_MULT; v.vy *= SPEED_BOOST_MULT; }
         }
-        // Self-terminating cosmetic trail (stops when speedBoostActive clears).
-        this.time.addEvent({
-          delay: 70,
-          repeat: Math.floor(pu.duration / 70),
-          callback: () => {
-            if (player.speedBoostActive) {
-              this.spawnSpeedGhost(player, 0x38bdf8);
-              this.spawnSparkBurst(player.x, player.y - 10, 0x38bdf8, 4, 30, 180);
-            }
-          },
-        });
         // Deactivation handled by updatePowerUps (dt-based) — see deactivatePowerUp.
         break;
       case 'earthquake':
@@ -3740,32 +3735,14 @@ export class GameScene extends Phaser.Scene {
         // Deactivation handled by updatePowerUps (dt-based).
         break;
       case 'teleport': {
-        this.attachPowerAura(player.id, 0xa78bfa);
-        const sprite = this.playerSprites[player.id];
-        if (sprite) {
-          this.tweens.add({
-            targets: sprite,
-            alpha: 0.25,
-            scale: 0.94,
-            duration: 220,
-            yoyo: true,
-            ease: 'Sine.InOut',
-          });
-        }
         this.leap(player, 355);
         break;
       }
       case 'shield':
-        // One bubble, inside the dino's own container so it moves with the sprite. There
-        // used to be a second glow placed at the player's simulated position by a 16ms
-        // timer: it trailed behind the drawn dino, at a different height, and looked
-        // like the dino floating loose inside it.
-        this.attachPowerAura(player.id, 0x22c55e, 36);
         this.spawnPulse(player.x, player.y, 0x22c55e, 28, 118, 0.6, 400);
         player.isInvincible = true;
         this.shieldWithEgg[player.id] = !!player.hasEgg;
         store.updatePlayer(player.id, { isInvincible: true });
-        // Deactivation (clears isInvincible and the bubble) is handled by updatePowerUps.
         break;
     }
   }
@@ -3781,10 +3758,7 @@ export class GameScene extends Phaser.Scene {
     player.powerUpActive = false;
     player.powerUpActiveMs = 0;
     player.speedBoostActive = false;
-    // isInvincible is only ever set by the shield power-up, so it's safe to clear
-    // here (the shield glow's own timer self-destroys once this flag is false).
     player.isInvincible = false;
-    this.removePowerAura(player.id);
     useGameStore.getState().updatePlayer(player.id, {
       powerUpActive: false,
       speedBoostActive: false,
@@ -3819,11 +3793,7 @@ export class GameScene extends Phaser.Scene {
     this.spawnSparkBurst(x, y, color, 8, 72, 260);
     if (src) {
       this.spawnPowerLabel(src, src.character.powerUp.name.toUpperCase(), '#dbeafe');
-      if (payload.type === 'speed-boost' || payload.type === 'shield' || payload.type === 'teleport') {
-        this.attachPowerAura(src.id, color, payload.type === 'shield' ? 36 : 28);
-        const ms = src.character.powerUp.duration;
-        this.time.delayedCall(ms, () => this.removePowerAura(src.id));
-      }
+      this.remoteFormUntil.set(src.id, this.time.now + src.character.powerUp.duration);
     }
     if (payload.type !== 'earthquake') return;
     this.quickBlast(x, y, src?.id ?? null, payload.angle ?? 0);
