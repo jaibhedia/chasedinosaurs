@@ -70,7 +70,7 @@ export const characters: Character[] = [
     spriteId: 'mira',
     powerUp: {
       name: 'Mirage',
-      description: 'Split into three for 4s. Steer one while two decoys flee with matching eggs.',
+      description: 'Send two decoys running for 4s.',
       duration: 4000,
       cooldown: 14000,
       type: 'mirage'

@@ -104,7 +104,7 @@ export default function SoloSetup() {
                 <DinoSprite spriteId={c.spriteId} className="w-full h-full" scale={2.2} />
               </div>
               <h3 className="text-xs md:text-xl short:text-sm font-black text-white uppercase tracking-wider">{c.name}</h3>
-              <div className="mt-1 md:mt-2 w-full bg-[#4d2813] pixel-border px-1 py-1 md:p-2">
+              <div className="mt-1 md:mt-2 w-full grow bg-[#4d2813] pixel-border px-1 py-1 md:p-2">
                 <p className="pixel-font text-[#ffc93c] text-[7px] md:text-[10px] uppercase flex items-center justify-center gap-1">
                   <Zap className="hidden md:block w-3 h-3" />
                   {c.powerUp.type === 'shield' ? <><span className="lg:hidden">Shield</span><span className="hidden lg:inline">{c.powerUp.name}</span></> : c.powerUp.name}
