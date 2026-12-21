@@ -139,7 +139,7 @@ export class SummerPlains {
     for (const p of this.portals) scene.add.ellipse(p.x, p.y + 21, 60, 12, 0x472d15, 0.35).setDepth(-4);
     const portalTexture = opts.ruins ? 'ruins-gate' : opts.inferno ? 'plains-inferno-portal' : opts.fjord ? 'plains-fjord-portal' : 'plains-portal';
     this.gates = this.portals.map((p) => ({
-      sprite: scene.add.image(p.x, p.y, portalTexture).setOrigin(0.5, 0.92).setScale(2).setDepth(-3),
+      sprite: scene.add.image(p.x, p.y, portalTexture).setOrigin(0.5, opts.ruins ? 96/112 : 0.92).setScale(2).setDepth(-3),
       glow: scene.add
         .image(p.x, p.y - 48, 'plains-glow')
         .setScale(2)
@@ -147,7 +147,7 @@ export class SummerPlains {
         .setBlendMode(Phaser.BlendModes.ADD),
       aura: scene.add.graphics({ x: p.x, y: p.y }).setDepth(-2.5),
       label: scene.add
-        .text(p.x, p.y + 34, '', {
+        .text(p.x, p.y + (opts.ruins ? 78 : 34), '', {
           fontFamily: 'VT323',
           fontSize: '18px',
           color: '#ffe29a',
@@ -324,7 +324,7 @@ export class SummerPlains {
       glow.setTint(tint);
       sprite
         .setFrame(remaining ? 0 : Math.floor(t / 105) % 16)
-        .setY(this.portals[i].y + Math.round(4 * Math.sin(t / 410)));
+        .setY(this.portals[i].y + (this.opts.ruins ? 0 : Math.round(4 * Math.sin(t / 410))));
       const destination = ['← West gate', 'East gate →', '↑ North gate', '↓ South gate'][gateExit(i, this.state.route)];
       if (this.opts.ruins) label.setColor(color);
       label.setText(remaining ? `${remaining}s` : destination);

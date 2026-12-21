@@ -1,19 +1,23 @@
-"""Bake Chase's arena from Rafael Matos's Ancient Ruins free demo.
+"""Compile the playable Ruins from Rafael Matos's Ancient Ruins demo.
 
-Run from repo root: python3 scripts/bake_ruins.py /path/to/demo.zip (Pillow).
-Keep source sheets outside the public repo. Only the assembled level ships.
+python3 scripts/bake_ruins.py /path/to/demo.zip  (Pillow)
+Keep the source pack outside the repository. Coordinates below are relative
+to the egg. A plan cell spans 128 world pixels, or four 32px art tiles.
 """
 
 import io
 import json
-import math
 import random
 import sys
 import zipfile
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFilter
+
+from PIL import Image, ImageDraw
 
 archive = zipfile.ZipFile(sys.argv[1])
+rng = random.Random(42)
+W, H = 2880, 1792
+floor = {}
 
 
 def sheet(name):
@@ -21,260 +25,367 @@ def sheet(name):
     return Image.open(io.BytesIO(archive.read(path))).convert("RGBA")
 
 
-rng = random.Random(42)
-atlas = sheet("Atlas-Props")
-tile = sheet("Tileset-Terrain2")
-water = sheet("Tileset-Animated Terrains-8 frames-")
-altar = sheet("altar 224x288 - standing on grass").crop((0, 0, 224, 288))
-fountain = sheet("shrine or fountain 160x128-on grass").crop((0, 0, 160, 128))
-tower = sheet("generic_estructure1-1-on grass")
-chalice = sheet("golden chalice 64x64-spirits").crop((0, 0, 64, 64))
-merchant = sheet("NPC Merchant-idle").crop((0, 0, 110, 110))
-creature = sheet("luck creature-idle").crop((0, 0, 96, 96))
-W, H = 2880, 1792
+def room(left, top, right, bottom, material="court"):
+    for x in range(left, right + 1):
+        for y in range(top, bottom + 1):
+            floor[x, y] = material
+
+
+# Altar: a narrow direct dash across the water. Side doors lead onto the
+# upper and lower crossings, where a pursuer can cut across the carrier.
+room(-3, -3, 3, 3)
+room(-12, 0, 12, 0, "bridge")
+room(-1, -6, 0, -3, "bridge")
+room(0, 3, 1, 6, "bridge")
+
+# North cloister: the upper gallery has two entrances to the inner court.
+room(-9, -10, 4, -7)
+room(-8, -6, -7, -3, "grass")
+room(-7, -4, -3, -3, "bridge")
+room(-11, -9, -9, -8, "bridge")
+room(4, -9, 11, -8, "bridge")
+room(4, -7, 6, -3)
+room(3, -4, 4, -3, "bridge")
+room(6, -5, 10, -4, "bridge")
+
+# West orchard wraps around the sunken well. Stagger the two entrances
+# so neither gives a straight line from the orchard to the north gate.
+room(-18, -5, -12, 5, "grass")
+room(-15, -9, -11, -5, "grass")
+room(-13, -6, -9, -5, "grass")
+room(-13, -5, -8, -4, "grass")
+room(-12, -1, -9, 1)
+room(-14, 4, -8, 5, "bridge")
+room(-9, 3, -5, 7, "grass")
+room(-5, 3, -3, 4, "bridge")
+room(-6, 0, -5, 3, "bridge")
+
+# East archive: high and low lanes around the reflecting pool, a dogleg
+# between the inner causeway and the raised gallery.
+room(10, -10, 15, -4)
+room(14, -5, 15, -2, "bridge")
+room(9, -1, 11, 4)
+room(11, -2, 17, -1)
+room(15, -4, 17, -2)
+room(16, -1, 18, 5)
+room(11, 3, 16, 4, "bridge")
+room(15, 2, 16, 3)
+room(6, 0, 7, 5, "bridge")
+room(6, 4, 9, 5)
+room(3, 3, 6, 3, "bridge")
+room(4, 2, 5, 3)
+
+# South shrine and aqueduct. Short zigzag through the colonnade, or
+# commit to the long return past the terraces.
+room(-5, 7, 4, 10)
+room(-8, 7, -5, 8, "bridge")
+room(-4, 5, 3, 7)
+room(4, 8, 14, 9, "bridge")
+room(12, 6, 16, 10, "grass")
+room(14, 4, 15, 6, "bridge")
+room(6, 5, 7, 8, "bridge")
 
 
 def xy(x, y):
     return W // 2 + x // 2, H // 2 + y // 2
 
 
-# Raised island with separate gardens and asymmetric bays.
-coast = [
-    (-2340, -510),
-    (-2040, -760),
-    (-2010, -1130),
-    (-1260, -1130),
-    (-1020, -1420),
-    (-380, -1310),
-    (0, -1550),
-    (760, -1410),
-    (1100, -1220),
-    (1800, -1250),
-    (1910, -810),
-    (2330, -590),
-    (2430, 120),
-    (2240, 650),
-    (1870, 780),
-    (1720, 1170),
-    (980, 1160),
-    (690, 1430),
-    (-150, 1370),
-    (-840, 1490),
-    (-1370, 1190),
-    (-1970, 1050),
-    (-1990, 620),
-    (-2370, 550),
-]
-outline = [xy(*p) for p in coast]
-mask = Image.new("L", (W, H))
-ImageDraw.Draw(mask).polygon(outline, 255)
-
-
-def repeat(img):
-    layer = Image.new("RGBA", (W, H))
-    for y in range(0, H, img.height):
-        for x in range(0, W, img.width):
-            layer.paste(img, (x, y))
-    return layer
-
-
-world = repeat(water.crop((0, 32, 32, 64)))
-grass = repeat(tile.crop((576, 160, 736, 256)))
-for offset, col in [
-    (28, "#77e3d1"),
-    (24, "#327c85"),
-    (20, "#56475b"),
-    (14, "#8c6a63"),
-    (8, "#bc956f"),
-    (4, "#596940"),
-]:
-    ImageDraw.Draw(world).polygon([(x, y + offset) for x, y in outline], col)
-world.paste(grass, (0, 0), mask)
-for a, b in zip(outline, outline[1:] + outline[:1]):
-    for j in range(int(math.dist(a, b) / 5)):
-        t = rng.random()
-        x = int(a[0] * (1 - t) + b[0] * t)
-        y = int(a[1] * (1 - t) + b[1] * t)
-        ImageDraw.Draw(world).rectangle(
-            (x - 4, y - 3, x + 5, y + 4), rng.choice(["#8ea84d", "#71863f", "#a8b657"])
-        )
-
-paths = Image.new("L", (W, H))
-pen = ImageDraw.Draw(paths)
-for line, width in [
-    ([(-2010, 0), (2010, 0)], 94),
-    ([(0, -1330), (0, 1200)], 96),
-    (
+# Outline the union, including counter-wound pool holes. The same contours
+# drive movement, dash/blink, safe spawns, camera and minimap.
+edges = {}
+for x, y in floor:
+    square = [(x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1)]
+    for a, b in zip(square, square[1:] + square[:1]):
+        if (b, a) in edges:
+            del edges[b, a]
+        else:
+            edges[a, b] = True
+walk = dict(edges.keys())
+assert len(walk) == len(edges), "Two rooms touch only at a corner"
+paths = []
+while walk:
+    path = []
+    p = next(iter(walk))
+    while p in walk:
+        path.append(p)
+        p = walk.pop(p)
+    assert p == path[0]
+    paths.append(
         [
-            (-1610, -50),
-            (-1280, -550),
-            (-730, -770),
-            (0, -850),
-            (850, -670),
-            (1400, -430),
-            (1700, 10),
-        ],
-        62,
-    ),
-    (
-        [
-            (-1780, 0),
-            (-1360, 620),
-            (-810, 810),
-            (0, 850),
-            (770, 860),
-            (1450, 580),
-            (1640, 0),
-        ],
-        62,
-    ),
-    ([(-930, 0), (-540, 370), (0, 520), (550, 345), (950, 0)], 48),
-    ([(-970, 0), (-480, -420), (0, -540), (540, -420), (970, 0)], 48),
-]:
-    pen.line([xy(*p) for p in line], fill=255, width=width, joint="curve")
-edge = paths.filter(ImageFilter.MaxFilter(15))
-paving = repeat(tile.crop((736, 384, 864, 448)))
-world.paste(paving, (0, 0), paths)
-for _ in range(30000):
-    x, y = rng.randrange(W), rng.randrange(H)
-    if edge.getpixel((x, y)) and not paths.getpixel((x, y)):
-        world.alpha_composite(tile.crop((736, 288, 768, 320)), (x - 16, y - 16))
-
-objects = []
-layers = []
-
-
-def prop(img, x, y, scale=1, base=None):
-    if scale != 1:
-        img = img.resize(
-            (round(img.width * scale), round(img.height * scale)), Image.NEAREST
-        )
-    u, v = xy(x, y)
-    layers.append((v + img.height // 2, img, u - img.width // 2, v - img.height // 2))
-    if base:
-        dx, dy, w, h = base
-        objects.append([2 * u + dx - w // 2, 2 * v + dy - h // 2, w, h])
-
-
-# Golden altar and its four obelisks; open paths on every side.
-prop(altar, 0, 10, 1.5)
-for x in (-180, 180):
-    for y in (-130, 170):
-        objects.append([W + x - 28, H + y - 25, 56, 50])
-for x, y in [(-1000, 0), (1000, 0), (0, -860), (0, 860)]:
-    prop(tower, x, y - 95, 0.82)
-    for side in (-1, 1):
-        objects.append([W + x + side * 84 - 20, H + y - 45, 40, 64])
-    prop(tile.crop((352, 143, 448, 208)), x, y + 124, 0.9)
-
-for x, y in [(-610, -695), (620, 685), (-1480, 355), (1450, -430)]:
-    prop(fountain, x, y, 1, (0, 0, 166, 124))
-    prop(chalice, x, y - 40, 0.85)
-for x, y in [(-1560, -720), (1250, 790)]:
-    prop(tower, x, y, 1.2, (0, 120, 260, 110))
-    prop(merchant, x + 182, y + 140)
-for x, y in [(-1250, 850), (910, -970)]:
-    prop(altar, x, y, 0.85, (0, 0, 235, 130))
-    prop(chalice, x, y - 30)
-for x, y in [
-    (-520, 200),
-    (520, -200),
-    (-880, 620),
-    (1090, -540),
-    (-1660, -230),
-    (1700, 290),
-]:
-    prop(atlas.crop((258, 112, 321, 191)), x, y, 1, (0, 44, 90, 54))
-for x, y in [
-    (-365, -400),
-    (390, 420),
-    (-1100, -440),
-    (1130, 550),
-    (-1590, 650),
-    (1560, -730),
-]:
-    prop(atlas.crop((204, 205, 244, 283)), x, y, 1.1, (0, 49, 64, 50))
-for x, y in [
-    (-705, 250),
-    (705, -305),
-    (-1280, -300),
-    (1310, 320),
-    (-1760, 130),
-    (1780, -170),
-]:
-    prop(atlas.crop((257, 229, 352, 284)), x, y, 1, (0, 20, 162, 62))
-for x, y in [
-    (-385, 475),
-    (445, -340),
-    (780, 245),
-    (-780, -265),
-    (-1690, 320),
-    (1300, -210),
-]:
-    prop(creature, x, y)
-
-trees = [atlas.crop((8, 0, 114, 188)), atlas.crop((136, 0, 242, 188))]
-for x, y in [
-    (-1900, -480),
-    (-1300, 535),
-    (-860, -510),
-    (-580, 785),
-    (540, -920),
-    (900, 530),
-    (1340, -735),
-    (1670, 615),
-    (-325, -820),
-    (335, 785),
-    (-1470, -270),
-    (1400, 60),
-    (-480, 1270),
-    (570, 1270),
-    (-430, -1170),
-    (390, -1170),
-]:
-    prop(rng.choice(trees), x, y - 115, 1, (0, 115, 62, 64))
-    prop(atlas.crop((263, 63, 319, 99)), x - 55, y + 5)
-for a, b in zip(outline, outline[1:] + outline[:1]):
-    for j in range(int(math.dist(a, b) / 42)):
-        t = rng.random()
-        x = int(a[0] * (1 - t) + b[0] * t) - W // 2
-        y = int(a[1] * (1 - t) + b[1] * t) - H // 2
-        prop(rng.choice(trees), 2 * x, 2 * y - 135, rng.choice([0.8, 1, 1.15]))
-for _ in range(1500):
-    x, y = rng.randrange(W), rng.randrange(H)
-    if not mask.getpixel((x, y)) or edge.getpixel((x, y)):
-        continue
-    crop = rng.choice(
-        [
-            (39, 195, 62, 213),
-            (101, 195, 120, 210),
-            (322, 65, 347, 97),
-            (352, 62, 386, 100),
-            (135, 258, 182, 284),
-            (263, 63, 319, 99),
-            (287, 0, 321, 63),
+            [W + 128 * x - 64, H + 128 * y - 64]
+            for i, (x, y) in enumerate(path)
+            if path[i - 1][0] != path[(i + 1) % len(path)][0]
+            and path[i - 1][1] != path[(i + 1) % len(path)][1]
         ]
     )
-    prop(atlas.crop(crop), 2 * x - W, 2 * y - H, rng.choice([0.55, 0.8, 1]))
-for _, img, x, y in sorted(layers, key=lambda layer: layer[0]):
-    world.alpha_composite(img, (x, y))
+
+atlas = sheet("Atlas-Props")
+tile = sheet("Tileset-Terrain2")
+water = sheet("Tileset-Animated Terrains-8 frames-")
+altar = sheet("altar 224x288 - standing on grass").crop((0, 0, 224, 288))
+fountain = sheet("shrine or fountain 160x128-on grass").crop((0, 0, 160, 128))
+world = Image.new("RGBA", (W, H))
+draw = ImageDraw.Draw(world)
+for y in range(0, H, 32):
+    for x in range(0, W, 32):
+        world.paste(water.crop((0, 32, 32, 64)), (x, y))
+
+# Cut stone retaining walls, with cut-outs for the bridges. Draw all faces
+# before the ground so adjacent cells never occlude a walkable surface.
+for x, y in floor:
+    u, v = xy(x * 128 - 64, y * 128 + 64)
+    if (x, y + 1) not in floor:
+        for d, color in [
+            (49, "#70d8d0"),
+            (46, "#25435f"),
+            (40, "#433150"),
+            (33, "#866263"),
+        ]:
+            draw.rectangle((u, v, u + 63, v + d), color)
+        for i in (0, 32):
+            world.alpha_composite(tile.crop((0, 320, 32, 380)), (u + i, v - 18))
+        for i in range(8):
+            a = u + rng.randrange(60)
+            b = v + 45 + rng.randrange(8)
+            draw.line((a, b, a + 6, b), "#a4ecdc")
+
+for (x, y), material in floor.items():
+    u, v = xy(x * 128 - 64, y * 128 - 64)
+    turf = material == "grass"
+    tx = 576 + 32 * rng.randrange(4) if turf else 736 + 32 * rng.randrange(3)
+    ty = 160 + 32 * rng.randrange(2) if turf else 384
+    ground = tile.crop((tx, ty, tx + 64, ty + 64))
+    if material == "bridge":
+        ground = Image.blend(ground, Image.new("RGBA", (64, 64), "#a67848"), 0.4)
+    elif not turf and y < -5:
+        ground = Image.blend(ground, Image.new("RGBA", (64, 64), "#7791ab"), 0.32)
+    elif not turf and x >= 9:
+        ground = Image.blend(ground, Image.new("RGBA", (64, 64), "#c78053"), 0.28)
+    world.paste(ground, (u, v))
+    if not turf and material != "bridge" and rng.randrange(4) == 0:
+        i, j = 832 + 32 * rng.randrange(3), 288 + 32 * rng.randrange(3)
+        world.alpha_composite(
+            tile.crop((i, j, i + 32, j + 32)),
+            (u + rng.randrange(33), v + rng.randrange(33)),
+        )
+    if turf and (y in (-4, 4) or x in (-16, -12)):
+        world.alpha_composite(tile.crop((608, 288, 672, 352)), (u, v))
+    for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+        if (x + dx, y + dy) in floor:
+            continue
+        for j in range(0, 64, 16):
+            a = u + (j if dy else 0 if dx < 0 else 56)
+            b = v + (j if dx else 0 if dy < 0 else 56)
+            width, height = (15, 7) if dy else (7, 15)
+            draw.rectangle((a, b, a + width, b + height), "#725162")
+            draw.rectangle((a + 1, b + 1, a + width - 1, b + height - 2), "#e0c08d")
+            if material == "bridge":
+                draw.rectangle((a + 2, b + 2, a + 4, b + 4), "#906048")
+            elif rng.randrange(3) == 0:
+                world.alpha_composite(
+                    atlas.crop((322, 65, 347, 97)).resize((15, 18), Image.NEAREST),
+                    (a - 4, b - 11),
+                )
+    if turf:
+        for _ in range(4):
+            a, b = u + rng.randrange(48), v + rng.randrange(46)
+            world.alpha_composite(
+                atlas.crop(
+                    rng.choice(
+                        [(39, 195, 62, 211), (101, 195, 120, 210), (322, 65, 347, 97)]
+                    )
+                ),
+                (a, b),
+            )
+
+# Four clipped beds, bounded by a double stone border. Tile transitions
+# belong to the bed, not to the order in which the floor cells are laid.
+for x in (-275, 275):
+    for y in (-275, 275):
+        u, v = xy(x, y)
+        for r, color in [
+            (60, "#926859"),
+            (57, "#f6d790"),
+            (53, "#645349"),
+            (51, "#789641"),
+        ]:
+            draw.polygon(
+                [
+                    (u - r, v - 26),
+                    (u - 26, v - r),
+                    (u + 26, v - r),
+                    (u + r, v - 26),
+                    (u + r, v + 26),
+                    (u + 26, v + r),
+                    (u - 26, v + r),
+                    (u - r, v + 26),
+                ],
+                color,
+            )
+        for _ in range(48):
+            a, b = u + rng.randint(-37, 37), v + rng.randint(-37, 37)
+            draw.line((a, b, a + 3, b), rng.choice(["#6a8636", "#8fa84d", "#93b54e"]))
+        world.alpha_composite(atlas.crop((263, 63, 319, 99)), (u - 32, v - 21))
+        world.alpha_composite(atlas.crop((322, 65, 347, 97)), (u + 12, v - 6))
+
+objects = []
+pieces = []
+lights = []
+# Depth-sorted scenery occupies a separate, level-specific texture. Every
+# solid piece has a footprint, anchored at its base, not at its canopy.
+foreground = Image.new("RGBA", (1536, 2048))
+sx = sy = height = 0
 
 
-# Twilight: jade moss and violet stone shadows, amber canopies left bright.
-def twilight(rgb):
-    r, g, b = rgb
-    if g > r and b < g:
-        return (int(r * 0.46), int(g * 0.72), int(g * 0.64 + b * 0.20))
-    if b > r and g > r:
-        return (int(r * 0.65), int(g * 0.54), int(b * 0.80))
-    return (int(r * 0.95), int(g * 0.82), min(255, int(b * 0.79 + 53)))
+def solid(kind, img, x, y, width, depth, anchor):
+    global sx, sy, height
+    u, v = xy(x, y)
+    if sx + img.width > foreground.width:
+        sx, sy, height = 0, sy + height + 2, 0
+    assert sy + img.height <= foreground.height
+    foreground.alpha_composite(img, (sx, sy))
+    pieces.append(
+        [sx, sy, img.width, img.height, 2 * u - img.width, 2 * v - 2 * anchor, 2 * v]
+    )
+    sx += img.width + 2
+    height = max(height, img.height)
+    objects.append([kind, 2 * u - width // 2, 2 * v - depth // 2, width, depth])
+    if kind != "jamb":
+        draw.ellipse(
+            (u - width // 3, v - depth // 3, u + width // 3, v + depth // 3), "#56445a"
+        )
 
 
-world = world.convert("RGB")
-palette = {color: twilight(color) for _, color in world.getcolors(1 << 24)}
-world.putdata([palette[p] for p in world.getdata()])
-world.save("public/assets/whispering-ruins.webp", lossless=True, method=6)
+def terrace(x, y):
+    # Lay the floor and stairs flush with the path. Only the obelisks
+    # are solid. Separate their upper sections for proper occlusion.
+    slab = altar.copy()
+    for i, base in [(51, 95), (169, 95), (51, 196), (169, 196)]:
+        pillar = altar.crop((i - 11, base - 59, i + 11, base + 7))
+        # Restore the tiles below the obelisk, leaving transparent air
+        # above the top of the dais so a runner can pass behind the stone.
+        source = (
+            altar.crop((i - 34, base - 59, i - 12, base + 7))
+            if i > 100
+            else altar.crop((i + 12, base - 59, i + 34, base + 7))
+        )
+        slab.paste(source, (i - 11, base - 59))
+        solid("obelisk", pillar, x + 2 * (i - 111), y + 2 * (base - 140), 40, 36, 59)
+    world.alpha_composite(slab, (xy(x, y)[0] - 111, xy(x, y)[1] - 140))
+
+
+terrace(0, 0)
+terrace(-1540, -828)
+terrace(1590, -900)
+terrace(1750, 976)
+
+# Built gates: a stepped threshold in the paving, solid jambs and a
+# carved lintel. The active light runs through the stone channels.
+for x, y in [(-1920, 0), (2176, 0), (0, -1088), (0, 1088)]:
+    u, v = xy(x, y)
+    world.alpha_composite(tile.crop((352, 143, 448, 208)), (u - 48, v - 14))
+    # Single carved arch, with a clear opening between the two feet.
+    arch = Image.new("RGBA", (152, 138))
+    for side in (-1, 1):
+        a = 6 if side == -1 else 106
+        arch.alpha_composite(atlas.crop((204, 205, 244, 283)), (a, 44))
+        arch.alpha_composite(
+            atlas.crop((258, 112, 321, 191)).resize((40, 48), Image.NEAREST), (a, 15)
+        )
+        arch.alpha_composite(
+            atlas.crop((385, 146, 446, 192)).resize((48, 32), Image.NEAREST),
+            (a - 4, 105),
+        )
+    ink = ImageDraw.Draw(arch)
+    for step in range(4):
+        a = 32 + step * 10
+        top = 21 - step * 5
+        ink.rectangle((a, top, 151 - a, 65 - step * 8), "#49394a")
+        ink.rectangle((a + 1, top + 1, 150 - a, 61 - step * 8), "#b98754")
+        ink.rectangle((a + 2, top + 2, 149 - a, 58 - step * 8), "#ebc477")
+        for u0 in (a + 3, 144 - a):
+            ink.line((u0, top + 6, u0, 57 - step * 8), "#af8053", 2)
+    ink.polygon([(76, 0), (88, 13), (76, 34), (64, 13)], "#563953")
+    ink.polygon([(76, 4), (84, 13), (76, 27), (68, 13)], "#ffdc75")
+    solid("jamb", arch, x, y, 64, 62, 120)
+    objects[-1][1] -= 100
+    objects.append(["jamb", 2 * u + 68, 2 * v - 31, 64, 62])
+
+# West garden: trunk pairs, not an invisible hedge. All perimeter trees
+# sit on actual ground and use the same solid() path as interior trees.
+for x, y in [
+    (-17, -4),
+    (-17, 0),
+    (-17, 2),
+    (-17, 4),
+    (-13, -3),
+    (-14, 2),
+    (-12, 4),
+    (-14, -8),
+    (-11, -7),
+    (-9, -5),
+    (-8, 4),
+    (-6, 7),
+    (-8, -9),
+    (3, -9),
+    (11, -9),
+    (15, -5),
+    (18, 4),
+    (16, 8),
+    (12, 8),
+    (-4, 9),
+]:
+    tree = atlas.crop(rng.choice([(8, 0, 114, 188), (136, 0, 242, 188)]))
+    solid("trunk", tree, x * 128, y * 128, 64, 62, 160)
+    world.alpha_composite(
+        atlas.crop((263, 63, 319, 99)), xy(x * 128 - 96, y * 128 - 34)
+    )
+
+# Reflecting pools, market arcade, broken colonnade. Fountains have a
+# solid raised basin; cobbles, steps and dais floors remain traversable.
+for x, y in [(-1860, -420), (-1000, 750), (1450, -580), (-680, -1080), (240, 800)]:
+    solid("basin", fountain, x, y, 180, 146, 66)
+    lights.append([W + x, H + y])
+for x, y in [
+    (-920, -1170),
+    (-720, -1170),
+    (1430, -1140),
+    (1670, -1140),
+    (1260, 248),
+    (2220, 466),
+    (-340, 790),
+    (384, 1200),
+]:
+    solid("column", atlas.crop((258, 112, 321, 191)), x, y, 96, 62, 60)
+for x, y in [
+    (-1400, -190),
+    (-1400, 190),
+    (1390, -204),
+    (1320, 388),
+    (-220, 1220),
+    (-880, -920),
+    (700, -720),
+    (1800, -730),
+]:
+    solid("wall", atlas.crop((257, 229, 352, 284)), x, y, 166, 60, 35)
+
+
+def save(img, name):
+    # Dusk palette; preserve the different values of foliage and stone.
+    def dusk(r, g, b, a):
+        if g > r and b < g:
+            return int(r * 0.48), int(g * 0.71), int(g * 0.58 + b * 0.20), a
+        if b > r and g > r:
+            return int(r * 0.62), int(g * 0.51), int(b * 0.78), a
+        return int(r * 0.94), int(g * 0.84), min(255, int(b * 0.87 + 32)), a
+
+    palette = {p: dusk(*p) for _, p in img.getcolors(1 << 24)}
+    img.putdata([palette[p] for p in img.getdata()])
+    img.save("public/assets/" + name + ".webp", lossless=True, method=6)
+
+
+save(world, "whispering-ruins")
+save(foreground, "ruins-overhang")
 Path("src/scene/ruinsLayout.json").write_text(
-    json.dumps({"coast": [[x * 2, y * 2] for x, y in outline], "objects": objects})
-    + "\n"
+    json.dumps(dict(paths=paths, objects=objects, pieces=pieces, lights=lights)) + "\n"
 )

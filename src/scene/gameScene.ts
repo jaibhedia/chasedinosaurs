@@ -11,6 +11,7 @@ import { paintFjord } from './paintFjord';
 import { keepCoast } from './inferno';
 import { paintKeep } from './paintKeep';
 import { island, paintRuins, ruinsObjects } from './ruins';
+import { RuinsRoutes } from './ruinsRoutes';
 import { paintValley } from './landscape';
 import { ONLINE_SIZE, landmarks, pickupLanes, items } from '../../server/src/plains';
 import { audioManager } from '@/utils/audioManager';
@@ -311,6 +312,7 @@ export class GameScene extends Phaser.Scene {
   private botHeadX: Record<string, number> = {};
   private clearing!: Clearing;
   private ripple?: (elapsed: number) => void;
+  private ruinsRoutes?: RuinsRoutes;
   private botGlide = new Map<string, { x: number; y: number }>();
   private botBlend = 1;
 
@@ -322,7 +324,10 @@ export class GameScene extends Phaser.Scene {
     preloadPlains(this);
     // Prefix every load with the Vite base URL so assets resolve under any base path.
     const base = import.meta.env.BASE_URL;
-    if (this.mapId === 'ruins') this.load.image('ruins-island', `${base}assets/whispering-ruins.webp`);
+    if (this.mapId === 'ruins') {
+      this.load.image('ruins-island', `${base}assets/whispering-ruins.webp`);
+      this.load.image('ruins-overhang', `${base}assets/ruins-overhang.webp`);
+    }
     this.load.image('plains-canopy', `${base}assets/plains/canopy.png`);
     // FreeEnviro grassland sheet — grass ground tile + tree/bush/dirt art. This single
     // sheet is the ONLY map tileset; ground is a seamless TileSprite, props are sub-rect
@@ -540,7 +545,7 @@ export class GameScene extends Phaser.Scene {
     let objects: GameObject[];
     if (ruins) {
       this.clearing = new Clearing(this.mapWidth, this.mapHeight, island);
-      this.ripple = paintRuins(this);
+      this.ripple = paintRuins(this, () => this.gsPlayers);
       objects = ruinsObjects.concat(this.clearing.forest);
     } else if (inferno) {
       this.clearing = new Clearing(this.mapWidth, this.mapHeight, keepCoast);
@@ -555,6 +560,7 @@ export class GameScene extends Phaser.Scene {
     this.setDinoTextureFilter();
     this.registerPropFrames();
     this.gsObjects = objects;
+    this.ruinsRoutes = ruins ? new RuinsRoutes(this.mapWidth, this.mapHeight, this.bodyWall) : undefined;
     setGameObjects(objects);
     objects.forEach(obj => this.createObjSprite(obj));
 
@@ -3038,6 +3044,7 @@ export class GameScene extends Phaser.Scene {
             this.botSay(bot, 'close', holder.character.name);
           }
         }
+        if (aim && this.ruinsRoutes) aim = this.ruinsRoutes.steer(bot, aim, now);
         if (aim) this.moveTowards(bot, aim.x, aim.y, speed);
         else this.wander(bot, speed);
       }

@@ -14,7 +14,10 @@ everyone else hunts them. Whoever is holding it when the timer hits zero wins.
 - Run over a pickup (cyan cross on the map). Use the item with E, controller X or its
   touch button. Space, controller A or the bolt triggers your dino's own power.
   The single-use Dash carries you up to ten tiles in your aimed direction, stopping at obstacles.
-- **Whispering Ruins:** Follow matching colors and dashed lines on the minimap.
+- **Whispering Ruins:** Race across the narrow center bridges or head through
+  the orchard, north gallery and southern terraces to intercept the carrier.
+  Walk across stepped platforms; water, pillars and tree trunks block the chase.
+  Follow matching colors and dashed lines on the minimap.
   All four gates change partners after each trip. Sky Feather extends their reach.
   The island uses [Rafael Matos's Ancient Ruins free demo](https://rafaelmatos.itch.io/epic-rpg-world-pack-free-demo-ancient-ruins-asset-tileset).
   To rebuild the level with Pillow, run `python3 scripts/bake_ruins.py /path/to/demo.zip`.

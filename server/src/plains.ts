@@ -20,8 +20,8 @@ export type Site = Point & { spawns: Spawn[] };
 
 export function landmarks(w: number, h: number, ruins = false) {
   if (ruins) return { portals: [
-    {x: w/2 - 1000, y: h/2}, {x: w/2 + 1000, y: h/2},
-    {x: w/2, y: h/2 - 860}, {x: w/2, y: h/2 + 860},
+    {x: w/2 - 1920, y: h/2}, {x: w/2 + 2176, y: h/2},
+    {x: w/2, y: h/2 - 1088}, {x: w/2, y: h/2 + 1088},
   ] };
   return {
     portals: [

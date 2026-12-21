@@ -19,7 +19,7 @@ function bakeObstacles(objects: GameObject[], mapW: number, mapH: number, W: num
   canvas.height = H * scale;
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
-  ctx.fillStyle = ruins ? '#16475d' : inferno ? '#271624' : fjord ? '#172e53' : '#13291e';
+  ctx.fillStyle = ruins ? '#142c4b' : inferno ? '#271624' : fjord ? '#172e53' : '#13291e';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   const sx = (W * scale) / mapW;
   const sy = (H * scale) / mapH;
@@ -33,13 +33,15 @@ function bakeObstacles(objects: GameObject[], mapW: number, mapH: number, W: num
   }
   ctx.fillStyle = inferno ? '#845455' : fjord ? '#abcde4' : '#416637';
   ctx.fill();
-  ctx.strokeStyle = inferno ? '#dc7945' : fjord ? '#eefaff' : '#81a452';
+  ctx.strokeStyle = ruins ? '#eac596' : inferno ? '#dc7945' : fjord ? '#eefaff' : '#81a452';
   ctx.lineWidth = scale;
   ctx.stroke();
   ctx.clip();
   if (ruins) {
-    ctx.fillStyle = '#536857';
+    ctx.fillStyle = '#9d796b';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#527863';
+    ctx.fillRect(0, 0, (mapW/2-1450)*sx, canvas.height);
   } else if (inferno) {
     ctx.fillStyle = '#ff8125';
     for (let y = 0; y < canvas.height; y++)
