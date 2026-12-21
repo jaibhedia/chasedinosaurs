@@ -15,6 +15,7 @@ export interface PlainsHudState {
 }
 export const usePlainsHud = create<PlainsHudState>(() => ({}));
 export function itemHint(item: Item, arena?: string) {
+  if (item === 'feather' && arena === 'ruins') return 'Long-range gates';
   if (item === 'feather' && arena === 'inferno') return 'Glide over lava';
   if (item === 'feather' && arena === 'fjord') return 'Ice grip';
   return items[item].hint;

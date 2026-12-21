@@ -1,7 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Match } from './match';
-import { drop, emptyField, eventAt, landmarks, ONLINE_SIZE, planPlains } from './plains';
+import { drop, emptyField, eventAt, gateExit, landmarks, ONLINE_SIZE, planPlains } from './plains';
+
+test('Ruins: only accepted trips change the pairings, and all four gates share a cooldown', () => {
+  const m = new Match(100, 'ruins');
+  const { portals } = landmarks(ONLINE_SIZE.w, ONLINE_SIZE.h, true);
+  let now = m.playAt;
+  for (const destination of [1, 2, 3]) {
+    m.report('a', portals[0].x, portals[0].y, false, now);
+    m.report('b', portals[3].x, portals[3].y, false, now);
+    assert.equal(m.fieldAction('a', 'gate', 4, now), false);
+    assert.equal(gateExit(0, m.field.route), destination);
+    assert.equal(gateExit(destination, m.field.route), 0);
+    assert.equal(m.fieldAction('a', 'gate', 0, now), true);
+    assert.equal(m.fieldAction('b', 'gate', 3, now), false);
+    now += 2000;
+  }
+  assert.equal(m.field.route, 0);
+});
+
+test('Ruins: extended gate range only applies to the player with an active feather', () => {
+  const m = new Match(100, 'ruins');
+  const { portals } = landmarks(ONLINE_SIZE.w, ONLINE_SIZE.h, true);
+  const { x, y } = portals[2];
+  m.field.bags.a = { active: 'feather', until: 7000 };
+  for (const uid of ['a', 'b']) m.report(uid, x, y+145, false, m.playAt);
+  assert.equal(m.fieldAction('b', 'gate', 2, m.playAt), false);
+  assert.equal(m.fieldAction('a', 'gate', 2, m.playAt), true);
+  m.report('a', x, y+145, false, m.playAt+7000);
+  assert.equal(m.fieldAction('a', 'gate', 2, m.playAt+7000), false);
+});
 
 test('a contested drop has one winner, with no stockpiling during an effect', () => {
   const m = new Match(100);

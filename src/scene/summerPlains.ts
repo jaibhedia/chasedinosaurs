@@ -8,6 +8,8 @@ import {
   drop,
   emptyField,
   enterGate,
+  gateExit,
+  gateReach,
   eventAt,
   items,
   MAGNET_REACH,
@@ -70,6 +72,7 @@ export function terrain(w: number, h: number) {
 interface Options {
   fjord: boolean;
   inferno: boolean;
+  ruins: boolean;
   w: number;
   h: number;
   seed: number;
@@ -127,14 +130,14 @@ export class SummerPlains {
     const restoredBag = this.state.bags[opts.uid];
     if (restoredBag && String(restoredBag.held) === 'mushroom') restoredBag.held = 'dash';
     if (restoredBag && String(restoredBag.active) === 'mushroom') delete restoredBag.active;
-    this.ground = opts.fjord || opts.inferno ? { mud: [] } : terrain(w, h);
+    this.ground = opts.fjord || opts.inferno || opts.ruins ? { mud: [] } : terrain(w, h);
     this.water = creek(w, h);
     const plan = planPlains(seed, online, w, h);
     this.points = plan.points;
     this.schedule = plan.schedule;
-    this.portals = landmarks(w, h).portals;
+    this.portals = landmarks(w, h, opts.ruins).portals;
     for (const p of this.portals) scene.add.ellipse(p.x, p.y + 21, 60, 12, 0x472d15, 0.35).setDepth(-4);
-    const portalTexture = opts.inferno ? 'plains-inferno-portal' : opts.fjord ? 'plains-fjord-portal' : 'plains-portal';
+    const portalTexture = opts.ruins ? 'ruins-gate' : opts.inferno ? 'plains-inferno-portal' : opts.fjord ? 'plains-fjord-portal' : 'plains-portal';
     this.gates = this.portals.map((p) => ({
       sprite: scene.add.image(p.x, p.y, portalTexture).setOrigin(0.5, 0.92).setScale(2).setDepth(-3),
       glow: scene.add
@@ -202,15 +205,16 @@ export class SummerPlains {
       .setVisible(false);
     const socket = online ? getGameSocket() : null;
     const sync = () => socket?.emit('plains', { seed, roomCode: opts.roomCode, action: 'sync' });
-    const receive = (msg: { seed: number; field: FieldState; transit?: { uid: string; index: number } }) => {
+    const receive = (msg: { seed: number; field: FieldState; transit?: { uid: string; index: number; route?: number } }) => {
       if (msg.seed !== seed) return;
       const old = this.state.bags[opts.uid];
       this.state = msg.field;
       const trip = msg.transit;
       if (trip) {
-        this.riftBurst(trip.index);
+        const exit = gateExit(trip.index, trip.route);
+        this.riftBurst(trip.index, exit);
         const p = this.controlled.find((q) => (q.id === 'player' ? opts.uid : q.userId) === trip.uid);
-        if (p) this.travel(p, trip.index);
+        if (p) this.travel(p, trip.index, exit);
       }
       const next = this.state.bags[opts.uid];
       if (next?.held && !old?.held) this.acquired(next.held);
@@ -264,14 +268,15 @@ export class SummerPlains {
     return this.active(p) === 'magnet' ? MAGNET_REACH : 0;
   }
 
-  private travel(p: Player, index: number) {
-    if (!this.opts.online) this.riftBurst(index);
+  private travel(p: Player, index: number, exit: number) {
+    if (!this.opts.online) this.riftBurst(index, exit);
     this.insideGate.add(p.id);
-    this.opts.transit(p, this.portals[1 - index]);
+    this.opts.transit(p, this.portals[exit]);
   }
 
-  private riftBurst(index: number) {
+  private riftBurst(index: number, exit: number) {
     this.portals.forEach((p, i) => {
+      if (i !== index && i !== exit) return;
       const entering = i === index;
       const flare = this.scene.add
         .image(p.x, p.y - 42, 'plains-glow')
@@ -305,31 +310,45 @@ export class SummerPlains {
     });
   }
 
+  private gateColor(index: number) {
+    if (!this.opts.ruins) return '#ffa63a';
+    return index === 0 || gateExit(index, this.state.route) === 0 ? '#65fff2' : '#ff9bff';
+  }
+
   private updateGates(t: number) {
     const remaining = Math.max(0, Math.ceil((this.state.gateUntil - t) / 1000));
     this.gates.forEach(({ sprite, label, aura, glow }, i) => {
-      sprite.setTint(remaining ? 0x716b80 : 0xffffff);
+      const color = this.gateColor(i);
+      const tint = this.opts.ruins ? parseInt(color.slice(1), 16) : 0xffffff;
+      sprite.setTint(remaining ? 0x716b80 : tint);
+      glow.setTint(tint);
       sprite
         .setFrame(remaining ? 0 : Math.floor(t / 105) % 16)
         .setY(this.portals[i].y + Math.round(4 * Math.sin(t / 410)));
-      label.setText(remaining ? `${remaining}s` : i ? '← West gate' : 'East gate →');
+      const destination = ['← West gate', 'East gate →', '↑ North gate', '↓ South gate'][gateExit(i, this.state.route)];
+      if (this.opts.ruins) label.setColor(color);
+      label.setText(remaining ? `${remaining}s` : destination);
       aura.clear();
       glow.setAlpha(remaining ? 0 : 0.4 + 0.13 * Math.sin(t / 490));
       if (remaining) return;
+      if (this.opts.ruins && this.me && this.active(this.me) === 'feather') {
+        aura.lineStyle(3, tint, 0.7).strokeCircle(0, 0, gateReach(true, 'feather'));
+      }
       const tick = Math.floor(t / 85);
       // Wisps drifting off the fracture.
       for (let n = 0; n < 16; n++) {
         const rise = (tick + 13 * n) % 59;
         const x = (n % 2 ? -1 : 1) * Math.round(21 + 5 * Math.sin(n + tick / 8)) * 2;
         const y = 12 - rise * 2;
-        aura.fillStyle(n % 3 ? 0xfff4ba : 0xffb638, Math.sin((Math.PI * rise) / 59));
+        aura.fillStyle(this.opts.ruins ? tint : n % 3 ? 0xfff4ba : 0xffb638, Math.sin((Math.PI * rise) / 59));
         aura.fillRect(x, y, 2, 2);
         if ((rise + n) % 31 < 3) aura.fillRect(x - 2, y, 6, 2).fillRect(x, y - 2, 2, 6);
       }
     });
     for (const p of this.controlled) {
       if (this.stunned(p)) continue;
-      const index = this.portals.findIndex((g) => distance(g, p) <= 42);
+      const reach = gateReach(this.opts.ruins, this.active(p));
+      const index = this.portals.findIndex((g) => distance(g, p) <= reach);
       if (index < 0) {
         this.insideGate.delete(p.id);
         continue;
@@ -343,7 +362,10 @@ export class SummerPlains {
         const socket = getGameSocket();
         if (socket?.connected)
           socket.emit('plains', { seed, roomCode, action: 'gate', index, bot: p.isBot ? p.userId : undefined });
-      } else if (enterGate(this.state, this.portals, index, p, t)) this.travel(p, index);
+      } else {
+        const exit = gateExit(index, this.state.route);
+        if (enterGate(this.state, this.portals, index, p, t, 0, p.id)) this.travel(p, index, exit);
+      }
     }
   }
 
@@ -360,7 +382,7 @@ export class SummerPlains {
   }
 
   wading(x: number, y: number) {
-    return !this.opts.fjord && !this.opts.inferno && this.water.wet(x, y + 22); // sprite's feet
+    return !this.opts.fjord && !this.opts.inferno && !this.opts.ruins && this.water.wet(x, y + 22); // sprite's feet
   }
 
   private trail(p: Player, t: number) {
@@ -426,9 +448,9 @@ export class SummerPlains {
   }
 
   markers(): MinimapDot[] {
-    const dots: MinimapDot[] = this.portals.map((p) => ({
+    const dots: MinimapDot[] = this.portals.map((p, i) => ({
       ...p,
-      color: this.elapsed < this.state.gateUntil ? '#796449' : '#ffa63a',
+      color: this.elapsed < this.state.gateUntil ? '#796449' : this.gateColor(i),
       kind: 'portal',
     }));
     for (const d of this.drops) if (d.visible) dots.push({ x: d.x, y: d.y, color: '#5fcde4', kind: 'pickup' });
@@ -539,12 +561,12 @@ export class SummerPlains {
       held: bag?.held,
       active,
       seconds: active ? Math.ceil((bag.until - t) / 1000) : undefined,
-      banner: event
+      banner: this.opts.ruins && t >= 2500 && t < 6500 ? 'Follow matching gates' : event
         ? `${event.name} ${
             event.age < 0 ? `in ${Math.ceil(-event.age / 1000)}…` : `· ${Math.ceil((9000 - event.age) / 1000)}s`
           }`
         : crossing ? (crust(t)==='breaking' ? 'Lava returning!' : 'Lava shortcuts open') : undefined,
-      instruction: event ? instructions[event.name] : crossing ? 'Watch the stepping stones' : undefined,
+      instruction: this.opts.ruins && t >= 2500 && t < 6500 ? 'Every trip switches the pairs' : event ? instructions[event.name] : crossing ? 'Watch the stepping stones' : undefined,
       showIntro: !!me && t >= 2500 && t < (this.opts.inferno ? 6000 : 7800) && !bag?.held && !active,
     };
     const prev = usePlainsHud.getState();

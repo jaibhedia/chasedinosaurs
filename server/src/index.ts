@@ -164,7 +164,7 @@ function startMatch(rc: string): void {
   room.startsAt = null;
   room.started = true;
   room.serverStartTime = Date.now();
-  room.match = new Match(room.serverStartTime);
+  room.match = new Match(room.serverStartTime, room.mapId);
   metrics.totals.started++;
   if (room.endTimer) clearTimeout(room.endTimer);
   // A little after the buzzer, so the last claims in flight still land.
@@ -399,7 +399,7 @@ io.on('connection', (socket: Socket<any, any, any, SocketData>) => {
       connected: true,
       socket_id: socket.id,
     };
-    const mapId = data.mapId === 'fjord' || data.mapId === 'inferno' ? data.mapId : 'map-1';
+    const mapId = ['fjord', 'inferno', 'ruins'].includes(data.mapId) ? data.mapId : 'map-1';
     rooms.set(roomCode, newRoom(mapId, data.isPublic !== false, player));
     socket.data.userId = data.userId;
     socket.data.roomCode = roomCode;
@@ -506,7 +506,8 @@ io.on('connection', (socket: Socket<any, any, any, SocketData>) => {
         return;
       }
       rc = genRoomCode();
-      room = newRoom(['map-1', 'fjord', 'inferno'][Math.floor(Math.random() * 3)], false, player, true);
+      const arenas = ['map-1', 'fjord', 'inferno', 'ruins'];
+      room = newRoom(arenas[Math.floor(Math.random() * arenas.length)], false, player, true);
       room.startsAt = now + QUICK_WAIT_MS;
       const code = rc;
       room.autoStart = setTimeout(() => startMatch(code), QUICK_WAIT_MS);
@@ -740,11 +741,12 @@ io.on('connection', (socket: Socket<any, any, any, SocketData>) => {
     const { action, index } = payload;
     const forAgent = action === 'gate' && typeof payload.bot === 'string' && /^agent_[0-2]$/.test(payload.bot);
     const uid = forAgent ? payload.bot : socket.data.userId;
+    const route = match.field.route;
     const changed = (action === 'use' || action === 'collect' || action === 'gate') &&
       match.fieldAction(uid, action, index);
     // One ordered inventory snapshot settles competing claims and supports rejoin.
     const snapshot = { seed: match.startAt, field: match.field,
-      transit: changed && action === 'gate' ? {uid, index} : undefined };
+      transit: changed && action === 'gate' ? {uid, index, route} : undefined };
     if (changed) io.to(rc).emit('plains', snapshot);
     else socket.emit('plains', snapshot);
   });

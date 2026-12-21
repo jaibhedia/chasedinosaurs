@@ -18,7 +18,11 @@ type WorldEvent = { name: (typeof events)[number]; start: number };
 type Spawn = { start: number; end: number; item: Item };
 export type Site = Point & { spawns: Spawn[] };
 
-export function landmarks(w: number, h: number) {
+export function landmarks(w: number, h: number, ruins = false) {
+  if (ruins) return { portals: [
+    {x: w/2 - 1000, y: h/2}, {x: w/2 + 1000, y: h/2},
+    {x: w/2, y: h/2 - 860}, {x: w/2, y: h/2 + 860},
+  ] };
   return {
     portals: [
       { x: w / 2 - 860, y: h / 2 },
@@ -123,7 +127,15 @@ export function eventAt(schedule: WorldEvent[], t: number) {
 }
 
 export type Inventory = { held?: Item; active?: Item; until: number };
-export type FieldState = { taken: number[]; bags: Record<string, Inventory>; gateUntil: number };
+export type FieldState = { taken: number[]; bags: Record<string, Inventory>; gateUntil: number; route?: number };
+// West, East, North, South. Each passage cycles to another reciprocal pairing.
+const routes = [[1,0,3,2], [2,3,0,1], [3,2,1,0]];
+export function gateExit(index: number, route = 0) {
+  return routes[route][index];
+}
+export function gateReach(ruins: boolean, active?: Item) {
+  return ruins && active === 'feather' ? 155 : 42;
+}
 export function emptyField(): FieldState {
   return { taken: [], bags: Object.create(null), gateUntil: 0 };
 }
@@ -140,11 +152,15 @@ export function enterGate(
   position: Point,
   t: number,
   slack = 0,
+  uid?: string,
 ) {
-  if ((index !== 0 && index !== 1) || t < state.gateUntil) return false;
+  if (!Number.isInteger(index) || !portals[index] || t < state.gateUntil) return false;
   const gate = portals[index];
-  if (Math.hypot(position.x - gate.x, position.y - gate.y) > 42 + slack) return false;
+  const bag = uid ? state.bags[uid] : undefined;
+  const reach = gateReach(portals.length === 4, bag && bag.until > t ? bag.active : undefined);
+  if (Math.hypot(position.x - gate.x, position.y - gate.y) > reach + slack) return false;
   state.gateUntil = t + 2000;
+  if (portals.length === 4) state.route = ((state.route ?? 0) + 1) % routes.length;
   return true;
 }
 

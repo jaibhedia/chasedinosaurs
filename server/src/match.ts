@@ -13,10 +13,9 @@
  * latency. See ROADMAP.md (M5) for moving the simulation itself server-side.
  */
 
-import { collect, consume, emptyField, enterGate, landmarks, MAGNET_REACH, ONLINE_SIZE, planPlains } from './plains';
+import { collect, consume, emptyField, enterGate, gateExit, landmarks, MAGNET_REACH, ONLINE_SIZE, planPlains } from './plains';
 import { BODY, EGG_REACH, touching } from './contact';
 
-const { portals } = landmarks(ONLINE_SIZE.w, ONLINE_SIZE.h);
 /** Online match length. Must match ONLINE_GAME_DURATION in src/scene/gameShared.ts. */
 export const MATCH_SECONDS = 120;
 export const COUNTDOWN_MS = 3000;
@@ -87,6 +86,7 @@ export class Match {
   private heldMs = new Map<string, number>();
   ended = false;
   readonly field = emptyField();
+  private readonly portals: ReturnType<typeof landmarks>['portals'];
   readonly plan: ReturnType<typeof planPlains>;
 
   fieldAction(uid: string, action: 'collect' | 'use' | 'gate', index: number, now = Date.now()) {
@@ -96,14 +96,16 @@ export class Match {
     const pos = this.positions.get(uid);
     if (!pos || now - pos.t > STALE_MS) return false;
     if (action === 'gate') {
-      if (!enterGate(this.field, portals, index, pos, t, LATENCY_SLACK)) return false;
-      Object.assign(pos, portals[1-index]);
+      const exit = gateExit(index, this.field.route);
+      if (!enterGate(this.field, this.portals, index, pos, t, LATENCY_SLACK, uid)) return false;
+      Object.assign(pos, this.portals[exit]);
       return true;
     }
     return collect(this.field, uid, index, t, pos, this.plan.points, 54 + LATENCY_SLACK);
   }
 
-  constructor(startAt: number) {
+  constructor(startAt: number, mapId = 'map-1') {
+    this.portals = landmarks(ONLINE_SIZE.w, ONLINE_SIZE.h, mapId === 'ruins').portals;
     this.plan = planPlains(startAt, true, ONLINE_SIZE.w, ONLINE_SIZE.h);
     this.startAt = startAt;
     this.playAt = startAt + COUNTDOWN_MS;

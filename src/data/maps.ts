@@ -22,4 +22,11 @@ export const gameMaps: GameMap[] = [
     width: 5760,
     height: 3584,
   },
+  {
+    id: 'ruins',
+    name: 'Whispering Ruins',
+    description: 'Follow matching gates. Every trip switches the pairs.',
+    width: 5760,
+    height: 3584,
+  },
 ];

@@ -3,6 +3,7 @@ import { useGameStore, useMinimap, type GameObject } from '@/store/gameStore';
 import { creek, creekX, contours } from '@/scene/clearing';
 import { fjordCoast, iceDistance } from '@/scene/fjord';
 import { keepCoast, molten, vents } from '@/scene/inferno';
+import { island } from '@/scene/ruins';
 
 /**
  * The obstacle layer, drawn once to an image. It used to be ~4,400 SVG rects re-rendered
@@ -11,18 +12,19 @@ import { keepCoast, molten, vents } from '@/scene/inferno';
  */
 function bakeObstacles(objects: GameObject[], mapW: number, mapH: number, W: number, H: number, arena?: string): string {
   const fjord = arena === 'fjord', inferno = arena === 'inferno';
+  const ruins = arena === 'ruins';
   const scale = 2; // crisp on high-DPI screens
   const canvas = document.createElement('canvas');
   canvas.width = W * scale;
   canvas.height = H * scale;
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
-  ctx.fillStyle = inferno ? '#271624' : fjord ? '#172e53' : '#13291e';
+  ctx.fillStyle = ruins ? '#16475d' : inferno ? '#271624' : fjord ? '#172e53' : '#13291e';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   const sx = (W * scale) / mapW;
   const sy = (H * scale) / mapH;
   ctx.beginPath();
-  for (const path of inferno ? keepCoast : (fjord ? fjordCoast : contours)(mapW, mapH)) {
+  for (const path of ruins ? island : inferno ? keepCoast : (fjord ? fjordCoast : contours)(mapW, mapH)) {
     path.forEach(({ x, y }, i) => {
       if (i === 0) ctx.moveTo(x * sx, y * sy);
       else ctx.lineTo(x * sx, y * sy);
@@ -35,7 +37,10 @@ function bakeObstacles(objects: GameObject[], mapW: number, mapH: number, W: num
   ctx.lineWidth = scale;
   ctx.stroke();
   ctx.clip();
-  if (inferno) {
+  if (ruins) {
+    ctx.fillStyle = '#536857';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  } else if (inferno) {
     ctx.fillStyle = '#ff8125';
     for (let y = 0; y < canvas.height; y++)
       for (let x = 0; x < canvas.width; x++)
@@ -92,6 +97,7 @@ export const Minimap = memo(function Minimap({ isMobile = false }: { isMobile?: 
 
   const sx = W / minimap.w;
   const sy = H / minimap.h;
+  const gates = arena === 'ruins' ? minimap.dots.filter(d => d.kind === 'portal') : [];
 
   // Desktop: full size, bottom-right. Touch: compact, top-right just left of the menu
   // button, clear of the joystick (bottom-right) and the power button (bottom-left).
@@ -116,6 +122,12 @@ export const Minimap = memo(function Minimap({ isMobile = false }: { isMobile?: 
         {/* arena floor + obstacles, pre-rendered */}
         {backdrop && <image href={backdrop} x={0} y={0} width={W} height={H} preserveAspectRatio="none" />}
 
+        {gates.map((gate, i) => {
+          const exit = gates.findIndex(other => other !== gate && other.color === gate.color);
+          if (exit <= i || gate.color === '#796449') return null;
+          return <line key={i} x1={gate.x*sx} y1={gate.y*sy} x2={gates[exit].x*sx} y2={gates[exit].y*sy}
+            stroke={gate.color} strokeDasharray="3 3" opacity={0.75} />;
+        })}
         {minimap.dots.map((d, i) => {
           const cx = Math.max(4, Math.min(W - 4, d.x * sx));
           const cy = Math.max(4, Math.min(H - 4, d.y * sy));
