@@ -560,7 +560,7 @@ export class SummerPlains {
       this.closed = mask;
       this.opts.doors(mask);
     }
-    this.signals!(t, state, mask);
+    this.signals!(t, state, mask, players);
     guardians.forEach((origin, i) => {
       const at = state?.guardian[i];
       if (at == null || t < at + warning || t > at + warning + 300) return;

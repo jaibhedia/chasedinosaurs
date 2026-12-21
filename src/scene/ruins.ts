@@ -1,6 +1,7 @@
 import type Phaser from 'phaser';
 import type { GameObject } from './gameObject';
 import layout from './ruinsLayout.json';
+import { ruinsMagic } from './ruinsMagic';
 import {
   cuts,
   fountains,
@@ -23,6 +24,8 @@ export const shutters: GameObject[] = cuts.map(({ door, blocks }, i) => ({
 }));
 
 export function ruinsSignals(scene: Phaser.Scene) {
+  const sentry = ruinsMagic(scene);
+  const springs = fountains.map(({ x, y }) => scene.add.image(x, y, 'spring-seal').setDepth(-1).setScale(2));
   const floor = scene.add.graphics().setDepth(-2);
   const spirits = scene.add.graphics().setDepth(4500);
   const labels = fountains.map(({ x, y }) =>
@@ -38,7 +41,7 @@ export function ruinsSignals(scene: Phaser.Scene) {
       .setDepth(7800),
   );
   const bars = cuts.map(({ door }) => scene.add.graphics().setDepth(door.y + 1));
-  return (t: number, state: RuinsState | undefined, closed: number) => {
+  return (t: number, state: RuinsState | undefined, closed: number, players: { x: number; y: number }[]) => {
     floor.clear();
     spirits.clear();
     fountains.forEach(({ x, y }, i) => {
@@ -46,8 +49,8 @@ export function ruinsSignals(scene: Phaser.Scene) {
       labels[i]
         .setText(left > 0 ? `${Math.ceil(left / 1000)}s` : 'Recharge')
         .setColor(left > 0 ? '#c5b8c7' : '#9cfff4');
+      springs[i].setVisible(left <= 0).setAlpha(0.72 + 0.18 * Math.sin(t / 490 + i));
       if (left <= 0) {
-        floor.lineStyle(4, 0x88fff6, 0.7).strokeCircle(x, y, 136);
         for (let j = 0; j < 8; j++) {
           const age = (Math.floor(t / 80) + 7 * j) % 36;
           const u = x + Math.round(Math.sin(j * 4 + age * 0.15) * 25);
@@ -110,48 +113,23 @@ export function ruinsSignals(scene: Phaser.Scene) {
     guardians.forEach(({ x, y }, i) => {
       const age = t - (state?.guardian[i] ?? -Infinity);
       const awake = age < warning;
-      if (awake) {
-        floor.fillStyle(0xff503b, 0.18).fillCircle(x, y, radius);
-        floor.lineStyle(5, 0xff8344).strokeCircle(x, y, radius);
-        floor.lineStyle(4, 0xffdf94).strokeCircle(x, y, radius * Math.max(0, age / warning));
-      } else if (age < warning + 300) {
-        floor.lineStyle(14, 0xffedba, 1 - (age - warning) / 300).strokeCircle(x, y, radius);
+      sentry(
+        i,
+        age,
+        players.some((p) => Math.abs(p.x - x) < 88 && p.y < y && p.y > y - 145),
+      );
+      if (age >= warning + 300) return;
+      const r = radius * Math.min(1, Math.max(0, age / warning));
+      for (let j = 0; j < 120; j++) {
+        const tail = (j % 15) / 15;
+        const angle = (j * Math.PI) / 60 + age / 800;
+        const d = r + Math.sin(angle * 8) * 6 - (1 - tail) * 22;
+        const u = x + Math.round(Math.cos(angle) * d);
+        const v = y + Math.round(Math.sin(angle) * d);
+        const alpha = tail * (awake ? 1 : 1 - (age - warning) / 300);
+        floor.fillStyle(0xff7a32, alpha * 0.65).fillRect(u - 6, v - 6, 14, 14);
+        floor.fillStyle(0xffeba6, alpha).fillRect(u - 3, v - 3, 7, 7);
       }
-      // Inlaid guardian mask. Eyes ignite as the inner ring reaches the rim.
-      const eye = awake ? 0xff5528 : age < cooldown.guardian ? 0x554454 : 0xffce6c;
-      floor
-        .fillStyle(0x46384f)
-        .fillRect(x - 45, y - 30, 90, 54)
-        .fillRect(x - 28, y + 24, 56, 18)
-        .fillRect(x - 15, y - 43, 30, 20);
-      floor
-        .fillStyle(0xa88c82)
-        .fillRect(x - 36, y - 32, 72, 54)
-        .fillRect(x - 23, y + 22, 46, 14);
-      floor
-        .fillStyle(0x674d5c)
-        .fillRect(x - 10, y - 38, 20, 22)
-        .fillRect(x - 18, y + 16, 36, 16);
-      floor
-        .fillStyle(eye)
-        .fillRect(x - 4, y - 35, 8, 16)
-        .fillRect(x - 8, y - 30, 16, 6);
-      for (const side of [-1, 1]) {
-        for (let k = 0; k < 3; k++) {
-          const u = x + side * (37 + 5 * k);
-          floor.fillStyle(0x513951).fillRect(u - 8, y - 23 - 7 * k, 16, 17);
-          floor.fillStyle(0xd5aa80).fillRect(u - 5, y - 22 - 7 * k, 10, 10);
-          floor.fillStyle(0xe3bf94).fillRect(x + side * (9 + 8 * k) - 4, y - 18 - 4 * k, 8, 8);
-        }
-        floor.fillStyle(0x604859).fillRect(x + side * 18 - 14, y - 10, 28, 18);
-        floor.fillStyle(eye).fillRect(x + side * 18 - 9, y - 6, 18, 10);
-        floor.fillStyle(0xf2cf98).fillRect(x + side * 13 - 3, y + 16, 6, 12);
-        floor.fillStyle(0x795661).fillRect(x + side * 25 - 4, y + 9, 8, 8);
-      }
-      floor
-        .fillStyle(0xe5bd90)
-        .fillRect(x - 4, y - 8, 8, 19)
-        .fillRect(x - 8, y + 7, 16, 6);
     });
   };
 }
