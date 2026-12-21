@@ -38,7 +38,9 @@ export function PlainsHud() {
         <div
           aria-hidden
           className="fixed inset-0 pointer-events-none z-50 animate-pulse"
-          style={{ boxShadow: 'inset 0 0 9vmin 1vmin #f52b16ce, inset 0 0 2vmin #ff584a' }}
+          style={{ boxShadow: arena === 'ruins'
+            ? 'inset 0 0 9vmin 1vmin #8336dfaa, inset 0 0 2vmin #c28fff'
+            : 'inset 0 0 9vmin 1vmin #f52b16ce, inset 0 0 2vmin #ff584a' }}
         />
       )}
       {(banner || showIntro) && (

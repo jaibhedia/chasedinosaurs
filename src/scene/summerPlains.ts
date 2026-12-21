@@ -2,6 +2,7 @@ import * as Phaser from 'phaser';
 import { creek } from './clearing';
 import { iceDistance } from './fjord';
 import { ruinsSignals } from './ruins';
+import { stormEffect, strikeWindow } from './ruinsMagic';
 import { activate, nearby, cooldown, cuts, fountains, guardians, closedDoors, warning, radius, type Ritual } from '../../server/src/ruins';
 import { crossings, crust, molten, ventPhase, vents } from './inferno';
 import {
@@ -121,6 +122,7 @@ export class SummerPlains {
   private closed = -1;
   private attempts = new Map<string, number>();
   private strikes?: Strike[];
+  private storm?: ReturnType<typeof stormEffect>;
   private craterPixels: Uint8ClampedArray;
   private stuns = new Map<string, number>();
   private prints = new Map<string, Point & { water: boolean; left: number; until: number }>();
@@ -661,6 +663,7 @@ export class SummerPlains {
       me &&
       ((t >= 6000 && t < 7600) ||
         (crust(t) === 'breaking' && crossings.some((point) => distance(me, point) < 350)));
+    const lightning = this.opts.ruins && event?.name === 'Meteor shower';
     const hud: PlainsHudState = {
       meteorWarning: event?.name === 'Meteor shower' && event.age < 0,
       held: bag?.held,
@@ -670,7 +673,7 @@ export class SummerPlains {
         this.opts.ruins && t >= 2500 && t < 6500
           ? 'Follow matching gates'
           : event
-            ? `${event.name} ${
+            ? `${lightning ? 'Arcane storm' : event.name} ${
                 event.age < 0
                   ? `in ${Math.ceil(-event.age / 1000)}…`
                   : `· ${Math.ceil((9000 - event.age) / 1000)}s`
@@ -684,7 +687,7 @@ export class SummerPlains {
         this.opts.ruins && t >= 2500 && t < 6500
           ? 'Every trip switches the pairs'
           : event
-            ? instructions[event.name]
+            ? lightning ? 'Dodge the violet runes!' : instructions[event.name]
             : crossing
               ? 'Watch the stepping stones'
               : undefined,
@@ -740,22 +743,34 @@ export class SummerPlains {
 
   private meteors(age: number, players: Player[]) {
     if (age < 0) return;
+    if (this.opts.ruins) {
+      if (age >= 9000 + strikeWindow) {
+        this.storm?.clear();
+        this.storm = undefined;
+        return;
+      }
+      this.storm ??= stormEffect(this.scene);
+    }
+    this.storm?.clear();
     const view = this.scene.cameras.main.worldView;
     let n = 0;
     this.strikes ??= this.planShower();
     for (const point of this.strikes) {
       const sinceHit = age - point.at;
-      if (sinceHit < -1800 || sinceHit >= 2600) continue;
+      if (sinceHit < -1800 || sinceHit >= (this.storm ? strikeWindow : 2600)) continue;
+      const reach = point.scale * 25;
       if (sinceHit >= 0) {
         for (const p of players) {
-          if (!this.inCrater(p, point) || p.isInvincible || this.active(p) === 'shell' || this.stunned(p))
+          const hit = this.storm ? distance(p,point) <= reach : this.inCrater(p,point);
+          if (!hit || p.isInvincible || this.active(p) === 'shell' || this.stunned(p))
             continue;
           const key = `${point.at}:${point.x}:${point.y}:${p.id}`;
           if (this.hits.has(key)) continue;
           this.hits.add(key);
           this.stuns.set(p.id, this.elapsed + 1000);
           this.opts.impact(p, point);
-          this.opts.label(p, 'STUNNED!', '#ffc93c');
+          if (this.storm) this.opts.label(p, 'SHOCKED!', '#dec4ff');
+          else this.opts.label(p, 'STUNNED!', '#ffc93c');
         }
       }
       if (
@@ -766,6 +781,10 @@ export class SummerPlains {
       )
         continue;
       const { x: cx, y: cy } = point;
+      if (this.storm) {
+        this.storm.draw(cx,cy,reach,sinceHit);
+        continue;
+      }
       const { ground, rock } = this.hazards[n++] ?? this.addHazard();
       const hot = sinceHit >= 0;
       const pulse = 0.88 + 0.12 * Math.cos(sinceHit / 83);

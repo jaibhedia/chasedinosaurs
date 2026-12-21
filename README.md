@@ -38,7 +38,9 @@ everyone else hunts them. Whoever is holding it when the timer hits zero wins.
   Cut through the winding bamboo pass or circle the grove. Amber rifts link the
   east and west gates. Both close for two seconds after a crossing.
 - Each round has a 75% chance of events: one in solo, one or two online. Meteor strikes and hot craters knock
-  you back and stun you for one second. Dodge the glowing cracks, race for the bonus
+  you back and stun you for one second. In Whispering Ruins, Arcane Storm replaces
+  meteors: violet runes warn of lightning, and the ground clears just after the strike.
+  Dodge the hazards, race for the bonus
   item near centre during Pickup Rush, or enjoy double recharge during Power Surge.
   Up to three regular pickups share the whole map. Each site spawns at most twice.
 

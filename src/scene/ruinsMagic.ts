@@ -146,8 +146,9 @@ function seal(scene: Phaser.Scene, key: string, reach: number, hot: boolean) {
   const mid = Math.ceil(reach / 2) + 10;
   const sheet = scene.textures.createCanvas(key, mid * 2, mid * 2)!;
   const ctx = sheet.context;
-  const light = hot ? '#ffda86' : '#c4fff1';
-  const glow = hot ? '#ff5b33' : '#40e7ce';
+  const storm = key === 'storm-seal';
+  const light = storm ? '#f4eaff' : hot ? '#ffda86' : '#c4fff1';
+  const glow = storm ? '#9c52ff' : hot ? '#ff5b33' : '#40e7ce';
   const size = reach / 2;
   for (let y = -mid; y < mid; y++) {
     for (let x = -mid; x < mid; x++) {
@@ -183,6 +184,68 @@ function seal(scene: Phaser.Scene, key: string, reach: number, hot: boolean) {
     if (i % 3 === 0) ctx.fillRect(x, y - 7, 1, 15);
   }
   sheet.refresh();
+}
+
+export const strikeWindow = 320;
+
+export function stormEffect(scene: Phaser.Scene) {
+  seal(scene, 'storm-seal', 100, true);
+  const bolts = scene.add.graphics().setDepth(8000);
+  const marks: Phaser.GameObjects.Image[] = [];
+  let used = 0;
+  return {
+    clear() {
+      bolts.clear();
+      for (let i = 0; i < used; i++) marks[i].setVisible(false);
+      used = 0;
+    },
+    draw(x: number, y: number, reach: number, age: number) {
+      const mark = (marks[used++] ??= scene.add.image(0, 0, 'storm-seal').setDepth(-2));
+      const fade = Math.min(1, 1 - age / strikeWindow);
+      mark
+        .setPosition(x, y)
+        .setScale(reach / 50)
+        .setVisible(true)
+        .setAlpha(age < 0 ? 0.8 + 0.18 * Math.cos(age / 90) : fade);
+      // Stray sparks contract to the impact point during the warning.
+      for (let j = 0; j < 12; j++) {
+        const angle = (j * Math.PI) / 6 + age / 570;
+        const r = reach * (age < 0 ? -age / 1800 : 1 - fade);
+        const u = x + Math.round(r * Math.cos(angle)),
+          v = y + Math.round(r * Math.sin(angle));
+        bolts.fillStyle(0x843aff, 0.75 * fade).fillRect(u - 4, v - 4, 8, 8);
+        bolts.fillStyle(0xeaffff, fade).fillRect(u - 2, v - 2, 4, 4);
+      }
+      if (age < 0) return;
+      // Each location has its own fork pattern. Only the fine bends flicker.
+      const tick = Math.floor(age / 85);
+      const bend = (j: number) => Math.round(5 * Math.sin(x + j * 23 + tick) + 4 * Math.sin(y + j * 9)) * 3;
+      for (const [width, color, alpha] of [
+        [22, 0x7027eb, 0.36],
+        [11, 0xb884ff, 0.95],
+        [5, 0xf4ffff, 1],
+      ]) {
+        bolts
+          .lineStyle(width, color, alpha * fade)
+          .beginPath()
+          .moveTo(x, y);
+        for (let j = 1; j <= 40; j++) {
+          const u = x + bend(j) + Math.round(j * Math.sin(x) * 2),
+            v = y - j * 24;
+          bolts.lineTo(u, v);
+          if (j % 7 === 3) {
+            const side = j % 2 ? 1 : -1;
+            bolts
+              .lineTo(u + side * 40, v + 14)
+              .lineTo(u + side * 34, v + 28)
+              .lineTo(u + side * 72, v + 52)
+              .moveTo(u, v);
+          }
+        }
+        bolts.strokePath();
+      }
+    },
+  };
 }
 
 export function ruinsMagic(scene: Phaser.Scene) {
