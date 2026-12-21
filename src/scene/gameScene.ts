@@ -10,7 +10,7 @@ import { fjordCoast } from './fjord';
 import { paintFjord } from './paintFjord';
 import { keepCoast } from './inferno';
 import { paintKeep } from './paintKeep';
-import { island, paintRuins, ruinsObjects, shutters } from './ruins';
+import { island, paintRuins, ruinsBanks, ruinsObjects, shutters } from './ruins';
 import { RuinsRoutes } from './ruinsRoutes';
 import { paintValley } from './landscape';
 import { ONLINE_SIZE, landmarks, pickupLanes, items } from '../../server/src/plains';
@@ -546,7 +546,7 @@ export class GameScene extends Phaser.Scene {
     if (ruins) {
       this.clearing = new Clearing(this.mapWidth, this.mapHeight, island);
       this.ripple = paintRuins(this, () => this.gsPlayers);
-      objects = ruinsObjects.concat(this.clearing.forest);
+      objects = ruinsObjects.concat(ruinsBanks(this.clearing.forest));
     } else if (inferno) {
       this.clearing = new Clearing(this.mapWidth, this.mapHeight, keepCoast);
       const keep = paintKeep(this);

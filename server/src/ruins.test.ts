@@ -2,18 +2,27 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { landmarks, ONLINE_SIZE, pickupLanes } from './plains';
 import { Clearing } from '../../src/scene/clearing';
-import { island, ruinsObjects, shutters } from '../../src/scene/ruins';
+import { island, ruinsBanks, ruinsObjects, shutters } from '../../src/scene/ruins';
 import { Match } from './match';
 import { closedDoors, cuts, fountains, guardians, openTime } from './ruins';
 import layout from '../../src/scene/ruinsLayout.json';
 import { RuinsRoutes } from '../../src/scene/ruinsRoutes';
 
 const { w, h } = ONLINE_SIZE;
-const objects = ruinsObjects.concat(new Clearing(w, h, island).forest);
+const objects = ruinsObjects.concat(ruinsBanks(new Clearing(w, h, island).forest));
 // Require a 30px passage, slightly wider than the game's 25px terrain probe.
 const blocked = (x: number, y: number) =>
   objects.some((o) => x + 15 > o.x && x - 15 < o.x + o.width && y + 15 > o.y && y - 15 < o.y + o.height);
 const gates = landmarks(w, h, true).portals;
+
+test('Ruins: feet stop on the south lip of bridges and terraces, not on the wall face', () => {
+  for (const [dx, lip] of [[640, 64], [0, 1344], [1750, 1344]]) {
+    const x = w / 2 + dx, y = h / 2 + lip;
+    assert.equal(blocked(x, y - 35), false);
+    assert.equal(blocked(x, y - 29), true);
+  }
+  assert.equal(blocked(w / 2 + 640, h / 2 - 48), false);
+});
 
 test('Ruins: only the carrier wakes a guardian, and only on this map', () => {
   for (const map of ['ruins', 'map-1']) {

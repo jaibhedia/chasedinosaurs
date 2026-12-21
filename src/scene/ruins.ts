@@ -157,6 +157,14 @@ export function ruinsSignals(scene: Phaser.Scene) {
 }
 
 export const island = layout.paths.map((path) => path.map(([x, y]) => ({ x, y })));
+
+// The terrain probe ends 12.5px below the center, but the foot shadow
+// extends to +30. Raise only the top edge of each water span, keeping its
+// bottom fixed so the opposite bank and the painted coastline don't move.
+export function ruinsBanks(water: GameObject[]): GameObject[] {
+  const inset = 17;
+  return water.map((span) => ({ ...span, y: span.y - inset, height: span.height + inset }));
+}
 export const ruinsObjects: GameObject[] = layout.objects.map(([kind, x, y, width, height], i) => ({
   id: `${kind}-${i}`,
   type: 'furniture',
