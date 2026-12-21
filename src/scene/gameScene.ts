@@ -10,7 +10,7 @@ import { fjordCoast } from './fjord';
 import { paintFjord } from './paintFjord';
 import { keepCoast } from './inferno';
 import { paintKeep } from './paintKeep';
-import { island, paintRuins, ruinsObjects } from './ruins';
+import { island, paintRuins, ruinsObjects, shutters } from './ruins';
 import { RuinsRoutes } from './ruinsRoutes';
 import { paintValley } from './landscape';
 import { ONLINE_SIZE, landmarks, pickupLanes, items } from '../../server/src/plains';
@@ -560,7 +560,7 @@ export class GameScene extends Phaser.Scene {
     this.setDinoTextureFilter();
     this.registerPropFrames();
     this.gsObjects = objects;
-    this.ruinsRoutes = ruins ? new RuinsRoutes(this.mapWidth, this.mapHeight, this.bodyWall) : undefined;
+    this.ruinsRoutes = undefined;
     setGameObjects(objects);
     objects.forEach(obj => this.createObjSprite(obj));
 
@@ -728,6 +728,10 @@ export class GameScene extends Phaser.Scene {
       roomCode: this.roomCode, uid: this.isOnlineMp ? this.localUserId! : 'player',
       seed: this.isOnlineMp ? this.serverStartTime! : restored?.plains?.seed ?? Date.now(),
       restored: restored?.plains?.field,
+      doors: mask => {
+        this.gsObjects = objects.concat(shutters.filter((_,i)=>mask & (1<<i)));
+        this.ruinsRoutes = new RuinsRoutes(this.mapWidth, this.mapHeight, this.bodyWall);
+      },
       dash: p => {
         this.dash = { angle: this.aim(p), start: Date.now() - this.clockStart, travelled: 0 };
         this.spawnSparkBurst(p.x,p.y,0x92f7ff,9,45,150);

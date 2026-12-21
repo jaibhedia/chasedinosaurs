@@ -14,6 +14,7 @@
  */
 
 import { collect, consume, emptyField, enterGate, gateExit, landmarks, MAGNET_REACH, ONLINE_SIZE, planPlains } from './plains';
+import { activate, type Ritual } from './ruins';
 import { BODY, EGG_REACH, touching } from './contact';
 
 /** Online match length. Must match ONLINE_GAME_DURATION in src/scene/gameShared.ts. */
@@ -89,12 +90,15 @@ export class Match {
   private readonly portals: ReturnType<typeof landmarks>['portals'];
   readonly plan: ReturnType<typeof planPlains>;
 
-  fieldAction(uid: string, action: 'collect' | 'use' | 'gate', index: number, now = Date.now()) {
+  fieldAction(uid: string, action: 'collect' | 'use' | 'gate' | Ritual, index: number, now = Date.now()) {
     if (this.ended || now < this.playAt || now > this.endAt) return false;
     const t = now - this.playAt;
     if (action === 'use') return consume(this.field, uid, t);
     const pos = this.positions.get(uid);
     if (!pos || now - pos.t > STALE_MS) return false;
+    if (action === 'plate' || action === 'guardian' || action === 'fountain') {
+      return this.portals.length === 4 && activate(this.field, action, index, pos, uid === this.holder, t, 35);
+    }
     if (action === 'gate') {
       const exit = gateExit(index, this.field.route);
       if (!enterGate(this.field, this.portals, index, pos, t, LATENCY_SLACK, uid)) return false;

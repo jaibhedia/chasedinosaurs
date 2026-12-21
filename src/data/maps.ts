@@ -25,7 +25,7 @@ export const gameMaps: GameMap[] = [
   {
     id: 'ruins',
     name: 'Whispering Ruins',
-    description: 'Follow matching gates. Every trip switches the pairs.',
+    description: 'Trigger shortcuts, recharge at fountains and bait guardian slams.',
     width: 5760,
     height: 3584,
   },

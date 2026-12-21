@@ -739,13 +739,15 @@ io.on('connection', (socket: Socket<any, any, any, SocketData>) => {
     const match = rooms.get(rc)?.match;
     if (!match || match.startAt !== payload.seed || !socket.data.userId) return;
     const { action, index } = payload;
-    const forAgent = action === 'gate' && typeof payload.bot === 'string' && /^agent_[0-2]$/.test(payload.bot);
+    const ritual = action === 'plate' || action === 'guardian' || action === 'fountain';
+    const forAgent = (action === 'gate' || ritual) && typeof payload.bot === 'string' && /^agent_[0-2]$/.test(payload.bot);
     const uid = forAgent ? payload.bot : socket.data.userId;
     const route = match.field.route;
-    const changed = (action === 'use' || action === 'collect' || action === 'gate') &&
+    const changed = (ritual || action === 'use' || action === 'collect' || action === 'gate') &&
       match.fieldAction(uid, action, index);
     // One ordered inventory snapshot settles competing claims and supports rejoin.
     const snapshot = { seed: match.startAt, field: match.field,
+      recharge: changed && action === 'fountain' ? uid : undefined,
       transit: changed && action === 'gate' ? {uid, index, route} : undefined };
     if (changed) io.to(rc).emit('plains', snapshot);
     else socket.emit('plains', snapshot);

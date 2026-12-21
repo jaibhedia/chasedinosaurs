@@ -2,21 +2,82 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { landmarks, ONLINE_SIZE, pickupLanes } from './plains';
 import { Clearing } from '../../src/scene/clearing';
-import { island, ruinsObjects } from '../../src/scene/ruins';
+import { island, ruinsObjects, shutters } from '../../src/scene/ruins';
+import { Match } from './match';
+import { closedDoors, cuts, fountains, guardians, openTime } from './ruins';
+import layout from '../../src/scene/ruinsLayout.json';
 import { RuinsRoutes } from '../../src/scene/ruinsRoutes';
 
 const { w, h } = ONLINE_SIZE;
 const objects = ruinsObjects.concat(new Clearing(w, h, island).forest);
 // Require a 30px passage, slightly wider than the game's 25px terrain probe.
-const blocked = (x: number, y: number) => objects.some(o =>
-  x+15 > o.x && x-15 < o.x+o.width && y+15 > o.y && y-15 < o.y+o.height);
+const blocked = (x: number, y: number) =>
+  objects.some((o) => x + 15 > o.x && x - 15 < o.x + o.width && y + 15 > o.y && y - 15 < o.y + o.height);
 const gates = landmarks(w, h, true).portals;
 
-test('Ruins: no spawn, item or gate is stranded on an isolated platform', () => {
+test('Ruins: only the carrier wakes a guardian, and only on this map', () => {
+  for (const map of ['ruins', 'map-1']) {
+    const m = new Match(100, map);
+    const { x, y } = guardians[0];
+    m.report('a', x, y, false, m.playAt);
+    assert.equal(m.fieldAction('a', 'guardian', 0, m.playAt), false);
+    assert.equal(m.claim('a', x, y, m.playAt)?.ownerUserId, 'a');
+    assert.equal(m.fieldAction('a', 'guardian', 1, m.playAt), false);
+    assert.equal(m.fieldAction('a', 'guardian', 0, m.playAt), map === 'ruins');
+    assert.equal(m.fieldAction('a', 'guardian', 0, m.playAt + 1), false);
+  }
+});
+
+test('Ruins: simultaneous fountain claims have one winner until the full 20 seconds elapse', () => {
+  assert.deepEqual(
+    fountains.map((p) => [p.x, p.y]),
+    layout.lights,
+  );
+  const m = new Match(0, 'ruins');
+  const { x, y } = fountains[0];
+  for (const [uid, elapsed, success] of [
+    ['a', 0, true],
+    ['b', 0, false],
+    ['b', 19999, false],
+    ['b', 20000, true],
+  ] as const) {
+    const now = m.playAt + elapsed;
+    m.report(uid, x, y + 110, false, now);
+    assert.equal(m.fieldAction(uid, 'fountain', 0, now), success);
+  }
+});
+
+test('Ruins: plates control independent crossings and the cracked walls are passable', () => {
+  const m = new Match(0, 'ruins');
+  assert.equal(closedDoors(m.field.ruins, 0, []), 3);
+  cuts.forEach(({ plate, door, blocks }, i) => {
+    assert.ok(!blocked(plate.x, plate.y));
+    m.report('a', plate.x, plate.y, false, m.playAt);
+    assert.equal(m.fieldAction('a', 'plate', i, m.playAt), true);
+    assert.equal(m.fieldAction('a', 'plate', i, m.playAt + 1), false);
+    assert.equal(shutters[i].x + shutters[i].width / 2, door.x);
+    for (let d = -120; d <= 120; d += 8)
+      assert.ok(!blocked(door.x + (blocks ? d : 0), door.y + (blocks ? 0 : d)));
+  });
+  assert.equal(closedDoors(m.field.ruins, 1, []), 12);
+  assert.equal(closedDoors(m.field.ruins, 1, [cuts[2].door]), 8);
+  const approach = { ...cuts[3].door, x: cuts[3].door.x + 30 };
+  assert.equal(closedDoors(m.field.ruins, 2, [approach], 12), 12);
+  assert.equal(closedDoors(m.field.ruins, openTime, []), 3);
+  for (const [dx, dy] of [
+    [-1280, 320],
+    [1280, 768],
+  ]) {
+    for (let y = -160; y <= 160; y += 8) assert.ok(!blocked(w / 2 + dx, h / 2 + dy + y));
+  }
+});
+
+test('Ruins: all spawns, plates, items and gates are reachable even with all four crossings barred', () => {
   const open = new Set<number>();
   const queue = [[w / 2, h / 2]];
   for (const [x, y] of queue) {
     if (open.has(y * w + x) || blocked(x, y)) continue;
+    if (shutters.some((o) => x >= o.x && x <= o.x + o.width && y >= o.y && y <= o.y + o.height)) continue;
     open.add(y * w + x);
     queue.push([x + 32, y], [x - 32, y], [x, y + 32], [x, y - 32]);
   }
@@ -26,7 +87,7 @@ test('Ruins: no spawn, item or gate is stranded on an isolated platform', () => 
     [0, 96],
     [0, -96],
   ].map(([dx, dy]) => ({ x: w / 2 + dx, y: h / 2 + dy }));
-  for (const p of [...starts, ...gates, ...pickupLanes(w, h).flat()]) {
+  for (const p of [...starts, ...gates, ...cuts.map((c) => c.plate), ...pickupLanes(w, h).flat()]) {
     assert.ok(!blocked(p.x, p.y), JSON.stringify(p));
     assert.ok(open.has(Math.round(p.y / 32) * 32 * w + Math.round(p.x / 32) * 32), JSON.stringify(p));
   }

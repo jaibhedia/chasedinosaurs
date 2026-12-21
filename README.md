@@ -17,6 +17,12 @@ everyone else hunts them. Whoever is holding it when the timer hits zero wins.
 - **Whispering Ruins:** Race across the narrow center bridges or head through
   the orchard, north gallery and southern terraces to intercept the carrier.
   Walk across stepped platforms; water, pillars and tree trunks block the chase.
+  Worn paving hides pressure plates that open canal shortcuts or bar direct bridges.
+  Both last 4.5 seconds and affect everyone. Look for gold cracks
+  in the southern walls to slip through. Touch a glowing fountain rim to
+  refresh a spent native power; that fountain goes dark for everyone for 20s.
+  Only the egg wakes a guardian. Clear the red ring before the slam (0.9s),
+  or bait pursuers into it. Shields protect against the knockback.
   Follow matching colors and dashed lines on the minimap.
   All four gates change partners after each trip. Sky Feather extends their reach.
   The island uses [Rafael Matos's Ancient Ruins free demo](https://rafaelmatos.itch.io/epic-rpg-world-pack-free-demo-ancient-ruins-asset-tileset).

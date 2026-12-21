@@ -85,6 +85,13 @@ room(12, 6, 16, 10, "grass")
 room(14, 4, 15, 6, "bridge")
 room(6, 5, 7, 8, "bridge")
 
+# Two gated cuts to the upper gallery and two forgotten service stairs
+# under cracked masonry on the lower circuit.
+room(-5, -2, -5, -1, "bridge")
+room(6, -3, 6, -1, "bridge")
+room(-10, 2, -10, 3, "bridge")
+room(10, 5, 10, 7, "bridge")
+
 
 def xy(x, y):
     return W // 2 + x // 2, H // 2 + y // 2
@@ -368,6 +375,16 @@ for x, y in [
     (1800, -730),
 ]:
     solid("wall", atlas.crop((257, 229, 352, 284)), x, y, 166, 60, 35)
+
+
+for x, y in [(-1280, 320), (1280, 768)]:
+    # Same silhouette as a solid wall, but cracked through the middle.
+    stone = atlas.crop((257, 229, 352, 284))
+    ImageDraw.Draw(stone).line(
+        [(46, 12), (50, 19), (44, 24), (49, 33), (47, 41)], "#ffdb88", 2
+    )
+    solid("passage", stone, x, y, 166, 60, 35)
+    objects.pop()  # Occludes runners, never obstructs them.
 
 
 def save(img, name):

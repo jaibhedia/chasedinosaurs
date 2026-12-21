@@ -127,7 +127,7 @@ export function eventAt(schedule: WorldEvent[], t: number) {
 }
 
 export type Inventory = { held?: Item; active?: Item; until: number };
-export type FieldState = { taken: number[]; bags: Record<string, Inventory>; gateUntil: number; route?: number };
+export type FieldState = { taken: number[]; bags: Record<string, Inventory>; gateUntil: number; route?: number; ruins?: import('./ruins').RuinsState };
 // West, East, North, South. Each passage cycles to another reciprocal pairing.
 const routes = [[1,0,3,2], [2,3,0,1], [3,2,1,0]];
 export function gateExit(index: number, route = 0) {

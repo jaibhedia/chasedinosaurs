@@ -1,6 +1,8 @@
 import * as Phaser from 'phaser';
 import { creek } from './clearing';
 import { iceDistance } from './fjord';
+import { ruinsSignals } from './ruins';
+import { activate, nearby, cooldown, cuts, fountains, guardians, closedDoors, warning, radius, type Ritual } from '../../server/src/ruins';
 import { crossings, crust, molten, ventPhase, vents } from './inferno';
 import {
   collect,
@@ -80,6 +82,7 @@ interface Options {
   roomCode: string | null;
   uid: string;
   restored?: FieldState;
+  doors: (mask:number)=>void;
   dash: (player: Player) => void;
   transit: (player: Player, exit: Point) => void;
   impact: (player: Player, origin: Point) => void;
@@ -114,6 +117,9 @@ export class SummerPlains {
   private lastEvent?: string;
   private hazards: { ground: Phaser.GameObjects.Image; rock: Phaser.GameObjects.Image }[] = [];
   private hits = new Set<string>();
+  private signals?: ReturnType<typeof ruinsSignals>;
+  private closed = -1;
+  private attempts = new Map<string, number>();
   private strikes?: Strike[];
   private craterPixels: Uint8ClampedArray;
   private stuns = new Map<string, number>();
@@ -126,6 +132,7 @@ export class SummerPlains {
   ) {
     const { w, h, online, seed } = opts;
     this.state = { ...emptyField(), ...opts.restored };
+    if (opts.ruins) this.signals = ruinsSignals(scene);
     // Solo snapshots from before dash may still hold the spring cap.
     const restoredBag = this.state.bags[opts.uid];
     if (restoredBag && String(restoredBag.held) === 'mushroom') restoredBag.held = 'dash';
@@ -137,9 +144,19 @@ export class SummerPlains {
     this.schedule = plan.schedule;
     this.portals = landmarks(w, h, opts.ruins).portals;
     for (const p of this.portals) scene.add.ellipse(p.x, p.y + 21, 60, 12, 0x472d15, 0.35).setDepth(-4);
-    const portalTexture = opts.ruins ? 'ruins-gate' : opts.inferno ? 'plains-inferno-portal' : opts.fjord ? 'plains-fjord-portal' : 'plains-portal';
+    const portalTexture = opts.ruins
+      ? 'ruins-gate'
+      : opts.inferno
+        ? 'plains-inferno-portal'
+        : opts.fjord
+          ? 'plains-fjord-portal'
+          : 'plains-portal';
     this.gates = this.portals.map((p) => ({
-      sprite: scene.add.image(p.x, p.y, portalTexture).setOrigin(0.5, opts.ruins ? 96/112 : 0.92).setScale(2).setDepth(-3),
+      sprite: scene.add
+        .image(p.x, p.y, portalTexture)
+        .setOrigin(0.5, opts.ruins ? 96 / 112 : 0.92)
+        .setScale(2)
+        .setDepth(-3),
       glow: scene.add
         .image(p.x, p.y - 48, 'plains-glow')
         .setScale(2)
@@ -205,10 +222,19 @@ export class SummerPlains {
       .setVisible(false);
     const socket = online ? getGameSocket() : null;
     const sync = () => socket?.emit('plains', { seed, roomCode: opts.roomCode, action: 'sync' });
-    const receive = (msg: { seed: number; field: FieldState; transit?: { uid: string; index: number; route?: number } }) => {
+    const receive = (msg: {
+      seed: number;
+      field: FieldState;
+      recharge?: string;
+      transit?: { uid: string; index: number; route?: number };
+    }) => {
       if (msg.seed !== seed) return;
       const old = this.state.bags[opts.uid];
       this.state = msg.field;
+      if (msg.recharge) {
+        const p = this.controlled.find((q) => (q.id === 'player' ? opts.uid : q.userId) === msg.recharge);
+        if (p) this.recharge(p);
+      }
       const trip = msg.transit;
       if (trip) {
         const exit = gateExit(trip.index, trip.route);
@@ -295,7 +321,13 @@ export class SummerPlains {
           dx = 62 * Math.cos(a),
           dy = 51 * Math.sin(a);
         const mote = this.scene.add
-          .rectangle(p.x + (entering ? dx : 0), p.y - 32 + (entering ? dy : 0), 10, 3, n % 2 ? 0xffecac : 0xffa436)
+          .rectangle(
+            p.x + (entering ? dx : 0),
+            p.y - 32 + (entering ? dy : 0),
+            10,
+            3,
+            n % 2 ? 0xffecac : 0xffa436,
+          )
           .setRotation(a)
           .setDepth(7801);
         this.scene.tweens.add({
@@ -325,7 +357,9 @@ export class SummerPlains {
       sprite
         .setFrame(remaining ? 0 : Math.floor(t / 105) % 16)
         .setY(this.portals[i].y + (this.opts.ruins ? 0 : Math.round(4 * Math.sin(t / 410))));
-      const destination = ['← West gate', 'East gate →', '↑ North gate', '↓ South gate'][gateExit(i, this.state.route)];
+      const destination = ['← West gate', 'East gate →', '↑ North gate', '↓ South gate'][
+        gateExit(i, this.state.route)
+      ];
       if (this.opts.ruins) label.setColor(color);
       label.setText(remaining ? `${remaining}s` : destination);
       aura.clear();
@@ -361,7 +395,13 @@ export class SummerPlains {
       if (online) {
         const socket = getGameSocket();
         if (socket?.connected)
-          socket.emit('plains', { seed, roomCode, action: 'gate', index, bot: p.isBot ? p.userId : undefined });
+          socket.emit('plains', {
+            seed,
+            roomCode,
+            action: 'gate',
+            index,
+            bot: p.isBot ? p.userId : undefined,
+          });
       } else {
         const exit = gateExit(index, this.state.route);
         if (enterGate(this.state, this.portals, index, p, t, 0, p.id)) this.travel(p, index, exit);
@@ -429,7 +469,7 @@ export class SummerPlains {
   }
 
   private skating(p: Player) {
-    return this.opts.fjord && iceDistance(p.x - this.opts.w/2, p.y + 22 - this.opts.h/2) < 0;
+    return this.opts.fjord && iceDistance(p.x - this.opts.w / 2, p.y + 22 - this.opts.h / 2) < 0;
   }
 
   drifting(p: Player) {
@@ -453,7 +493,8 @@ export class SummerPlains {
       color: this.elapsed < this.state.gateUntil ? '#796449' : this.gateColor(i),
       kind: 'portal',
     }));
-    for (const d of this.drops) if (d.visible) dots.push({ x: d.x, y: d.y, color: '#5fcde4', kind: 'pickup' });
+    for (const d of this.drops)
+      if (d.visible) dots.push({ x: d.x, y: d.y, color: '#5fcde4', kind: 'pickup' });
     return dots;
   }
 
@@ -465,8 +506,9 @@ export class SummerPlains {
     vents.forEach((vent, i) => {
       if (ventPhase(t, i) !== 'eruption') return;
       for (const p of players) {
-        if (distance(p, vent) > 60 || p.isInvincible || this.active(p) === 'shell' || this.stunned(p)) continue;
-        const key = `vent:${i}:${Math.floor((t + (i % 4)*2400)/9600)}:${p.id}`;
+        if (distance(p, vent) > 60 || p.isInvincible || this.active(p) === 'shell' || this.stunned(p))
+          continue;
+        const key = `vent:${i}:${Math.floor((t + (i % 4) * 2400) / 9600)}:${p.id}`;
         if (this.hits.has(key)) continue;
         this.hits.add(key);
         this.stuns.set(p.id, t + 550);
@@ -476,11 +518,70 @@ export class SummerPlains {
     });
   }
 
+  private recharge(p: Player) {
+    p.powerUpCooldown = 0;
+    p.powerUpReady = true;
+    useGameStore.getState().updatePlayer(p.id, { powerUpCooldown: 0, powerUpReady: true });
+    this.opts.label(p, 'POWER READY', '#91ffef');
+    if (p === this.me) audioManager.play('beep');
+  }
+
+  private updateRuins(t: number, players: Player[]) {
+    const { online, seed, roomCode } = this.opts;
+    const trigger = (action: Ritual, index: number, p: Player) => {
+      if (
+        t < (this.state.ruins?.[action][index] ?? -Infinity) + cooldown[action] ||
+        !nearby(action, index, p)
+      )
+        return;
+      if (online) {
+        const key = `${action}:${index}`;
+        if (t < (this.attempts.get(key) ?? -Infinity)) return;
+        this.attempts.set(key, t + 250);
+        getGameSocket()?.emit('plains', {
+          action,
+          index,
+          seed,
+          roomCode,
+          bot: p.isBot ? p.userId : undefined,
+        });
+      } else if (activate(this.state, action, index, p, !!p.hasEgg, t) && action === 'fountain')
+        this.recharge(p);
+    };
+    for (const p of this.controlled) {
+      if (p.hasEgg) guardians.forEach((_, i) => trigger('guardian', i, p));
+      if (this.stunned(p)) continue;
+      cuts.forEach((_, i) => trigger('plate', i, p));
+      if ((p.powerUpCooldown ?? 0) > 0) fountains.forEach((_, i) => trigger('fountain', i, p));
+    }
+    const state = this.state.ruins;
+    const mask = closedDoors(state, t, players, Math.max(0, this.closed));
+    if (mask !== this.closed) {
+      this.closed = mask;
+      this.opts.doors(mask);
+    }
+    this.signals!(t, state, mask);
+    guardians.forEach((origin, i) => {
+      const at = state?.guardian[i];
+      if (at == null || t < at + warning || t > at + warning + 300) return;
+      const key = `slam:${i}:${at}`;
+      if (this.hits.has(key)) return;
+      this.hits.add(key);
+      for (const p of this.controlled) {
+        if (distance(origin, p) > radius || p.isInvincible || this.active(p) === 'shell') continue;
+        this.stuns.set(p.id, t + 400);
+        this.opts.impact(p, origin);
+        this.opts.label(p, 'SLAM!', '#ffb455');
+      }
+    });
+  }
+
   update(t: number, me: Player | undefined, controlled: Player[], players: Player[]) {
     this.elapsed = t;
     this.me = me;
     const { uid, seed, online, roomCode } = this.opts;
     this.controlled = controlled;
+    if (this.signals) this.updateRuins(t, players);
     this.updateGates(t);
     const event = eventAt(this.schedule, t);
     if (event && this.lastEvent !== event.name) audioManager.play('beep');
@@ -493,8 +594,10 @@ export class SummerPlains {
     const wet = !!me && this.wading(me.x, me.y);
     if (me && wet && !this.inWater) this.opts.label(me, 'WADING · SLOW', '#baf6ec');
     this.inWater = wet;
-    const muddy = !!me && (this.opts.inferno ? this.inLava(me) : !wet && this.active(me) !== 'feather' && this.onMud(me));
-    if (me && muddy && !this.inMud) this.opts.label(me, this.opts.inferno ? 'LAVA · SLOW' : 'MUD · SLOW', '#ffc93c');
+    const muddy =
+      !!me && (this.opts.inferno ? this.inLava(me) : !wet && this.active(me) !== 'feather' && this.onMud(me));
+    if (me && muddy && !this.inMud)
+      this.opts.label(me, this.opts.inferno ? 'LAVA · SLOW' : 'MUD · SLOW', '#ffc93c');
     this.inMud = muddy;
     let nearest = 365;
     this.preview.setVisible(false);
@@ -552,21 +655,39 @@ export class SummerPlains {
     const bag = this.state.bags[uid];
     const active = me && this.active(me);
     // Teach the first cycle, then only warn runners close to a crossing.
-    const crossing = this.opts.inferno && !event && me && (
-      (t >= 6000 && t < 7600) ||
-      (crust(t) === 'breaking' && crossings.some(point => distance(me, point) < 350))
-    );
+    const crossing =
+      this.opts.inferno &&
+      !event &&
+      me &&
+      ((t >= 6000 && t < 7600) ||
+        (crust(t) === 'breaking' && crossings.some((point) => distance(me, point) < 350)));
     const hud: PlainsHudState = {
       meteorWarning: event?.name === 'Meteor shower' && event.age < 0,
       held: bag?.held,
       active,
       seconds: active ? Math.ceil((bag.until - t) / 1000) : undefined,
-      banner: this.opts.ruins && t >= 2500 && t < 6500 ? 'Follow matching gates' : event
-        ? `${event.name} ${
-            event.age < 0 ? `in ${Math.ceil(-event.age / 1000)}…` : `· ${Math.ceil((9000 - event.age) / 1000)}s`
-          }`
-        : crossing ? (crust(t)==='breaking' ? 'Lava returning!' : 'Lava shortcuts open') : undefined,
-      instruction: this.opts.ruins && t >= 2500 && t < 6500 ? 'Every trip switches the pairs' : event ? instructions[event.name] : crossing ? 'Watch the stepping stones' : undefined,
+      banner:
+        this.opts.ruins && t >= 2500 && t < 6500
+          ? 'Follow matching gates'
+          : event
+            ? `${event.name} ${
+                event.age < 0
+                  ? `in ${Math.ceil(-event.age / 1000)}…`
+                  : `· ${Math.ceil((9000 - event.age) / 1000)}s`
+              }`
+            : crossing
+              ? crust(t) === 'breaking'
+                ? 'Lava returning!'
+                : 'Lava shortcuts open'
+              : undefined,
+      instruction:
+        this.opts.ruins && t >= 2500 && t < 6500
+          ? 'Every trip switches the pairs'
+          : event
+            ? instructions[event.name]
+            : crossing
+              ? 'Watch the stepping stones'
+              : undefined,
       showIntro: !!me && t >= 2500 && t < (this.opts.inferno ? 6000 : 7800) && !bag?.held && !active,
     };
     const prev = usePlainsHud.getState();
