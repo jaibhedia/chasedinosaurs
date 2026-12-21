@@ -18,7 +18,8 @@ everyone else hunts them. Whoever is holding it when the timer hits zero wins.
   the orchard, north gallery and southern terraces to intercept the carrier.
   Walk across stepped platforms; water, pillars and tree trunks block the chase.
   Worn paving hides pressure plates that open canal shortcuts or bar direct bridges.
-  Both last 4.5 seconds and affect everyone. Look for gold cracks
+  Bridge walls block for 8.5 seconds as they rise, hold and sink. Shortcut
+  walls sink first, leaving 4.5 seconds to cross. Look for gold cracks
   in the southern walls to slip through. Touch a glowing fountain rim to
   refresh a spent native power; that fountain goes dark for everyone for 20s.
   Only the egg wakes a guardian. Clear the red ring before the slam (0.9s),

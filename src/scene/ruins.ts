@@ -2,6 +2,7 @@ import type Phaser from 'phaser';
 import type { GameObject } from './gameObject';
 import layout from './ruinsLayout.json';
 import { ruinsMagic } from './ruinsMagic';
+import { stoneWalls } from './ruinsWalls';
 import {
   cuts,
   fountains,
@@ -9,7 +10,7 @@ import {
   cooldown,
   warning,
   radius,
-  openTime,
+  wallCycle,
   type RuinsState,
 } from '../../server/src/ruins';
 
@@ -40,7 +41,7 @@ export function ruinsSignals(scene: Phaser.Scene) {
       .setOrigin(0.5)
       .setDepth(7800),
   );
-  const bars = cuts.map(({ door }) => scene.add.graphics().setDepth(door.y + 1));
+  const wall = stoneWalls(scene);
   return (t: number, state: RuinsState | undefined, closed: number, players: { x: number; y: number }[]) => {
     floor.clear();
     spirits.clear();
@@ -60,7 +61,7 @@ export function ruinsSignals(scene: Phaser.Scene) {
     });
     cuts.forEach(({ plate, door, blocks }, i) => {
       const age = t - (state?.plate[i] ?? -Infinity);
-      const active = age < openTime;
+      const active = age < wallCycle;
       const color = active ? (blocks ? 0xe98760 : 0x86dac7) : 0x996d65;
       const { x, y } = plate;
       // Keep the real paving visible. A chipped edge and two tiny chisel
@@ -85,30 +86,7 @@ export function ruinsSignals(scene: Phaser.Scene) {
             .fillRect(x + ((door.x - x) * k) / 8 - 3, (blocks ? door.y : y) - 3, 6, 6);
           floor.fillRect((blocks ? x : door.x) - 3, y + ((door.y - y) * k) / 8, 6, 6);
         }
-      const g = bars[i].clear();
-      if (blocks) {
-        if (active) floor.fillStyle(color).fillRect(door.x - 4, door.y - 64, 8, 128);
-        if (closed & (1 << i)) {
-          for (let j = -64; j < 64; j += 16) {
-            g.fillStyle(0x352a43).fillRect(door.x - 16, door.y + j - 30, 32, 46);
-            g.fillStyle(0x946073).fillRect(door.x - 12, door.y + j - 29, 24, 12);
-            g.fillStyle(color).fillRect(door.x - 6, door.y + j - 26, 12, 6);
-          }
-          g.fillStyle(0xffdfaa).fillRect(door.x - 2, door.y - 92, 4, 128 * (1 - age / openTime));
-        }
-        return;
-      }
-      floor.fillStyle(color).fillRect(door.x - 64, door.y - 4, 128, 8);
-      if (closed & (1 << i)) {
-        for (let j = -56; j <= 56; j += 16) {
-          g.fillStyle(0x352a43).fillRect(door.x + j - 6, door.y - 64, 12, 77);
-          g.fillStyle(0x966779).fillRect(door.x + j - 4, door.y - 64, 5, 72);
-        }
-        g.fillStyle(0x51344b).fillRect(door.x - 64, door.y - 72, 128, 18);
-        g.fillStyle(color).fillRect(door.x - 64, door.y - 69, 128, 5);
-      } else if (age < openTime) {
-        floor.fillStyle(0xffffff).fillRect(door.x - 64, door.y - 2, 128 * (1 - age / openTime), 4);
-      }
+      wall(i, age, closed);
     });
     guardians.forEach(({ x, y }, i) => {
       const age = t - (state?.guardian[i] ?? -Infinity);

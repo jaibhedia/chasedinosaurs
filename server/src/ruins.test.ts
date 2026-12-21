@@ -4,7 +4,7 @@ import { landmarks, ONLINE_SIZE, pickupLanes } from './plains';
 import { Clearing } from '../../src/scene/clearing';
 import { island, ruinsBanks, ruinsObjects, shutters } from '../../src/scene/ruins';
 import { Match } from './match';
-import { closedDoors, cuts, fountains, guardians, openTime } from './ruins';
+import { closedDoors, cuts, fountains, guardians, wallCycle, wallHeight } from './ruins';
 import layout from '../../src/scene/ruinsLayout.json';
 import { RuinsRoutes } from '../../src/scene/ruinsRoutes';
 
@@ -16,8 +16,13 @@ const blocked = (x: number, y: number) =>
 const gates = landmarks(w, h, true).portals;
 
 test('Ruins: feet stop on the south lip of bridges and terraces, not on the wall face', () => {
-  for (const [dx, lip] of [[640, 64], [0, 1344], [1750, 1344]]) {
-    const x = w / 2 + dx, y = h / 2 + lip;
+  for (const [dx, lip] of [
+    [640, 64],
+    [0, 1344],
+    [1750, 1344],
+  ]) {
+    const x = w / 2 + dx,
+      y = h / 2 + lip;
     assert.equal(blocked(x, y - 35), false);
     assert.equal(blocked(x, y - 29), true);
   }
@@ -68,11 +73,19 @@ test('Ruins: plates control independent crossings and the cracked walls are pass
     for (let d = -120; d <= 120; d += 8)
       assert.ok(!blocked(door.x + (blocks ? d : 0), door.y + (blocks ? 0 : d)));
   });
-  assert.equal(closedDoors(m.field.ruins, 1, []), 12);
-  assert.equal(closedDoors(m.field.ruins, 1, [cuts[2].door]), 8);
+  assert.equal(closedDoors(m.field.ruins, 0, []), 15);
+  assert.equal(closedDoors(m.field.ruins, 1, [cuts[2].door]), 11);
   const approach = { ...cuts[3].door, x: cuts[3].door.x + 30 };
-  assert.equal(closedDoors(m.field.ruins, 2, [approach], 12), 12);
-  assert.equal(closedDoors(m.field.ruins, openTime, []), 3);
+  assert.equal(closedDoors(m.field.ruins, 1500, [approach], 15), 12);
+  assert.equal(closedDoors(m.field.ruins, 5999, []), 12);
+  assert.equal(closedDoors(m.field.ruins, 6000, []), 15);
+  assert.equal(closedDoors(m.field.ruins, 8499, []), 15);
+  assert.equal(closedDoors(m.field.ruins, 8500, []), 3);
+  assert.ok(wallHeight(true, 500) < wallHeight(true, 2000));
+  assert.equal(wallHeight(true, 4000), 1);
+  assert.ok(wallHeight(true, wallCycle - 500) < wallHeight(true, 7000));
+  m.report('a', cuts[3].plate.x, cuts[3].plate.y, false, m.playAt + 8200);
+  assert.equal(m.fieldAction('a', 'plate', 3, m.playAt + 8200), false);
   for (const [dx, dy] of [
     [-1280, 320],
     [1280, 768],

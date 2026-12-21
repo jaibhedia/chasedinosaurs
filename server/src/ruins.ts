@@ -11,16 +11,27 @@ export const guardians = [at(-1152, 0), at(1280, 0), at(-128, -810), at(0, 620)]
 export const fountains = [at(-1860, -420), at(-1000, 750), at(1450, -580), at(-680, -1080), at(240, 800)];
 export const warning = 900;
 export const radius = 215;
-export const openTime = 4500;
-export const cooldown = { plate: 8000, guardian: 7500, fountain: 20000 };
+const travel = 2500;
+const hold = 3500;
+export const wallCycle = 2 * travel + hold;
+export const cooldown = { plate: wallCycle + 3500, guardian: 7500, fountain: 20000 };
+
+// Positive height is solid, including the first and last small protrusions.
+// A shortcut sinks first and stays flush for 4.5 seconds before rising.
+export function wallHeight(blocks: boolean, age: number) {
+  if (age < 0 || age >= wallCycle) return blocks ? 0 : 1;
+  if (blocks) return Math.max(0.055, Math.min(1, age / travel, (wallCycle - age) / travel));
+  if (age < 1500) return 1 - age / 1500;
+  if (age < wallCycle - travel) return 0;
+  return Math.max(0.055, (age - (wallCycle - travel)) / travel);
+}
 export type Ritual = keyof typeof cooldown;
 export type RuinsState = Record<Ritual, number[]>;
 export function closedDoors(state: RuinsState | undefined, t: number, players: Point[], previous = 0) {
   let mask = 0;
   cuts.forEach(({ door, blocks }, i) => {
-    const active = t < (state?.plate[i] ?? -Infinity) + openTime;
-    if (active !== blocks) return;
-    // Wait for a crossing runner to clear the footprint before raising bars.
+    if (!wallHeight(blocks, t - (state?.plate[i] ?? -Infinity))) return;
+    // Wait for a crossing runner to clear the footprint before raising stone.
     if (
       !(previous & (1 << i)) &&
       players.some(
