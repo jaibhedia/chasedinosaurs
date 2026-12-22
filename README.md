@@ -51,6 +51,8 @@ everyone else hunts them. Whoever is holding it when the timer hits zero wins.
 - Each round has a 75% chance of events: one in solo, one or two online. Meteor strikes and hot craters knock
   you back and stun you for one second. In Whispering Ruins, Arcane Storm replaces
   meteors: violet runes warn of lightning, and the ground clears just after the strike.
+  Frostbite Fjord gets Icequake instead. Cracks spread across the skating lanes
+  before spikes erupt and freeze you for 0.75 seconds. Snow is safe.
   Dodge the hazards, race for the bonus
   item near centre during Pickup Rush, or enjoy double recharge during Power Surge.
   Up to three regular pickups share the whole map. Each site spawns at most twice.

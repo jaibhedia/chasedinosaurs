@@ -7,6 +7,7 @@ import { Mirage, type Split } from './mirage';
 import { frameReporter } from './performance';
 import { Clearing, creekX } from './clearing';
 import { fjordCoast, spires } from './fjord';
+import { iceShard } from './icequake';
 import { keepCoast } from './inferno';
 import { paintKeep } from './paintKeep';
 import { terrainLayers } from './terrainLayers';
@@ -160,7 +161,7 @@ export class GameScene extends Phaser.Scene {
   /** Last position/flags actually broadcast, so idle frames can be skipped instead
    *  of re-sending an identical packet 30×/s. A low-rate keepalive still fires so a
    *  late-joining/recovering peer always has a fresh snapshot to dead-reckon from. */
-  private lastSent?: { x: number; y: number; vx: number; vy: number; hasEgg: boolean; isInvincible: boolean; t: number };
+  private lastSent?: { x: number; y: number; vx: number; vy: number; hasEgg: boolean; isInvincible: boolean; freezeUntil?: number; t: number };
   /** Last network snapshot per remote player ('mp-<userId>') for velocity
    *  extrapolation — lets remote players glide smoothly between packets. */
   private remoteNet: Record<string, { x: number; y: number; vx: number; vy: number; t: number }> = {};
@@ -983,10 +984,16 @@ export class GameScene extends Phaser.Scene {
       const source = copy ? this.mirage!.owner : p;
       drawItemEffect(sprite, this.plains.active(source), moving && !frozen, this.time.now, dx, dy);
       const stun = this.plains.stunRemaining(p);
-      spr.setAngle(stun>0 ? 12 : stun>-180 ? 9*Math.sin(stun/14) : 0);
+      const iced = this.mapId === 'fjord' && stun > 0;
+      spr.setAngle(iced ? 0 : stun>0 ? 12 : stun>-180 ? 9*Math.sin(stun/14) : 0);
       const stars=sprite.getByName('stun') as Phaser.GameObjects.Graphics;
       stars.clear();
-      if(stun>0)for(let i=0;i<3;i++){
+      if (iced) {
+        const height = Math.ceil(12 * Math.min(1, stun / 200));
+        iceShard(stars, -20, 24, height, -1);
+        iceShard(stars, 20, 24, height, 1);
+        iceShard(stars, 0, 28, Math.ceil(height * 0.65), 0);
+      } else if(stun>0)for(let i=0;i<3;i++){
         const a=stun/125+i*2*Math.PI/3;
         const x=Math.round(29*Math.cos(a)),y=Math.round(-47+7*Math.sin(a));
         stars.fillStyle(0xffc833).fillRect(x-6,y-2,12,4).fillRect(x-2,y-6,4,12);
@@ -2337,6 +2344,7 @@ export class GameScene extends Phaser.Scene {
         // React on every 30Hz packet (the choppiness/lag the non-host client suffered).
         const gp = this.gsPlayers.find((p) => p.id === id);
         if (gp) {
+          this.plains.syncFreeze(gp, payload.freezeUntil);
           if (payload.decoys && this.mirage?.owner === gp) this.syncMirage(payload.decoys);
           // A big jump is a teleport: snap the sprite rather than slide it across the map.
           if (Math.hypot(payload.x - gp.x, payload.y - gp.y) > 250) this.playerSprites[id]?.setPosition(payload.x, payload.y);
@@ -2413,7 +2421,11 @@ export class GameScene extends Phaser.Scene {
           // Same as remote humans: position straight to the scene, store only on flag change.
           if (typeof a.left === 'boolean') this.facingLeft[a.id] = a.left;
           const gp = this.gsPlayers.find((p) => p.id === a.id);
-          if (gp) { gp.x = a.x; gp.y = a.y; }
+          if (gp) {
+            gp.x = a.x;
+            gp.y = a.y;
+            this.plains.syncFreeze(gp, a.freezeUntil);
+          }
           if (gp && a.decoys && this.mirage?.owner === gp) this.syncMirage(a.decoys);
           this.applyRemoteFlags(a.id, gp, a.isInvincible);
         }
@@ -2495,6 +2507,7 @@ export class GameScene extends Phaser.Scene {
             y: Math.round(b.y),
             hasEgg: !!b.hasEgg,
             isInvincible: !!b.isInvincible,
+            freezeUntil: this.plains.freezeUntil(b),
             left: this.facingLeft[b.id] === true,
             // Velocity lets the other screens glide bots between packets instead of
             // stepping them from one position to the next.
@@ -2515,6 +2528,7 @@ export class GameScene extends Phaser.Scene {
         const vy = Math.round(vel.vy);
         const hasEgg = !!me.hasEgg;
         const isInvincible = !!me.isInvincible;
+        const freezeUntil = this.plains.freezeUntil(me);
 
         // Skip identical idle frames: only broadcast when something a remote peer can
         // see has actually changed, or as a ~1Hz keepalive. A still player (vx/vy 0,
@@ -2526,12 +2540,12 @@ export class GameScene extends Phaser.Scene {
           !prev ||
           prev.x !== x || prev.y !== y ||
           prev.vx !== vx || prev.vy !== vy ||
-          prev.hasEgg !== hasEgg || prev.isInvincible !== isInvincible;
+          prev.hasEgg !== hasEgg || prev.isInvincible !== isInvincible || prev.freezeUntil !== freezeUntil;
         const keepalive = !prev || now - prev.t >= 1000;
 
         const decoys = this.mirage?.owner === me ? this.mirage.positions() : undefined;
         if (moving || changed || keepalive || decoys) {
-          this.lastSent = { x, y, vx, vy, hasEgg, isInvincible, t: now };
+          this.lastSent = { x, y, vx, vy, hasEgg, isInvincible, freezeUntil, t: now };
           // Sent only while connected (so nothing queues up across a disconnect), but
           // not volatile. A volatile emit is dropped whenever the transport is still busy
           // with the previous packet, and the client steering the bots sends agent-state
@@ -2549,6 +2563,7 @@ export class GameScene extends Phaser.Scene {
             vy,
             hasEgg,
             isInvincible,
+            freezeUntil,
           });
         }
       }
@@ -3021,7 +3036,13 @@ export class GameScene extends Phaser.Scene {
     const lockOn = this.difficulty === 'easy' ? 45 : this.difficulty === 'hard' ? 130 : 90;
 
     for (const bot of bots) {
-      if(this.plains.stunned(bot))continue;
+      if (this.plains.stunned(bot)) {
+        // A frozen bot must also stop drifting on the other clients.
+        delete this.botVel[bot.id];
+        delete this.botLastPos[bot.id];
+        this.botGlide.delete(bot.id);
+        continue;
+      }
       if (this.mirage?.owner === bot && this.mirage.bursting) continue;
       const holder = carrier && this.perceived(bot, carrier);
       const mind = this.mindOf(bot);

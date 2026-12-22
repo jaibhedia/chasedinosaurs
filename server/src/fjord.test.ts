@@ -3,6 +3,37 @@ import assert from 'node:assert/strict';
 import { ONLINE_SIZE, landmarks, pickupLanes } from './plains';
 import { Clearing } from '../../src/scene/clearing';
 import { fjordCoast, iceDistance, spires } from '../../src/scene/fjord';
+import { caughtInIce, eruptionMs, freezeMs, planIcequake, warningMs } from '../../src/scene/icequake';
+
+test('Icequake: peers see the same fractures, confined to playable ice on both circuits', () => {
+  const { w, h } = ONLINE_SIZE;
+  const shelf = new Clearing(w, h, fjordCoast(w, h));
+  const playable = (p: { x: number; y: number }) => shelf.edge(p.x, p.y).distance > 85;
+  for (const seed of [1, 749, 0xffffffff]) {
+    const faults = planIcequake(seed, playable);
+    assert.deepEqual(faults, planIcequake(seed, playable));
+    assert.ok(faults.some((f) => f.line[3].x < w / 2 - 900));
+    assert.ok(faults.some((f) => f.line[3].x > w / 2 + 900));
+    for (const f of faults) {
+      assert.ok(f.at >= warningMs && f.at + eruptionMs < 9000);
+      for (const p of f.line) {
+        assert.ok(playable(p));
+        assert.ok(iceDistance(p.x - w / 2, p.y - h / 2) < 0);
+      }
+    }
+  }
+});
+
+test('Icequake: warning and thaw are safe, with only one freeze per eruption', () => {
+  const fault = { at: 1800, line: [{ x: 420, y: 600 }] };
+  const feet = { x: 440, y: 620 };
+  assert.equal(caughtInIce(fault, fault.at - 1, feet), false);
+  assert.equal(caughtInIce(fault, fault.at, feet), true);
+  assert.equal(caughtInIce(fault, fault.at, { x: 500, y: 600 }), false);
+  assert.equal(caughtInIce(fault, fault.at + eruptionMs - 1, feet), true);
+  assert.equal(caughtInIce(fault, fault.at + eruptionMs, feet), false);
+  assert.equal(caughtInIce(fault, fault.at + freezeMs, feet), false);
+});
 
 test('Fjord: every starting slot has ice, and the shared pickup and portal sites are clear', () => {
   const { w, h } = ONLINE_SIZE;

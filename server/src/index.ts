@@ -685,6 +685,7 @@ io.on('connection', (socket: Socket<any, any, any, SocketData>) => {
       y,
       vx: cleanNum(payload.vx, -1e5, 1e5),
       vy: cleanNum(payload.vy, -1e5, 1e5),
+      freezeUntil: typeof payload.freezeUntil === 'number' ? cleanNum(payload.freezeUntil, 0, 120000) : undefined,
       decoys: Array.isArray(payload.decoys) && payload.decoys.length === 2
         ? payload.decoys.map((p: unknown) => Array.isArray(p) ? p.slice(0, 4).map(v => cleanNum(v, -1e5, 1e5)) : [])
         : undefined,

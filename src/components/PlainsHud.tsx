@@ -40,6 +40,8 @@ export function PlainsHud() {
           className="fixed inset-0 pointer-events-none z-50 animate-pulse"
           style={{ boxShadow: arena === 'ruins'
             ? 'inset 0 0 9vmin 1vmin #8336dfaa, inset 0 0 2vmin #c28fff'
+            : arena === 'fjord'
+            ? 'inset 0 0 9vmin 1vmin #327ddabb, inset 0 0 2vmin #b5faff'
             : 'inset 0 0 9vmin 1vmin #f52b16ce, inset 0 0 2vmin #ff584a' }}
         />
       )}

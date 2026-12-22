@@ -1,6 +1,7 @@
 import * as Phaser from 'phaser';
 import { creek } from './clearing';
 import { iceDistance } from './fjord';
+import { caughtInIce, freezeMs, icequakeEffect, planIcequake } from './icequake';
 import { ruinsSignals } from './ruins';
 import { stormEffect, strikeWindow } from './ruinsMagic';
 import {
@@ -45,6 +46,8 @@ type Strike = Point & { at: number; scale: number; frame: number; drift: number 
 const mudFrame = { frameWidth: 80, frameHeight: 48 };
 const instructions = {
   'Meteor shower': 'Dodge strikes and hot lava!',
+  'Arcane storm': 'Dodge the violet runes!',
+  Icequake: 'Dodge dark cracks! Snow is safe.',
   'Pickup rush': 'Bonus item near centre!',
   'Power surge': 'Powers recharge 2× faster!',
 };
@@ -134,6 +137,8 @@ export class SummerPlains {
   private attempts = new Map<string, number>();
   private strikes?: Strike[];
   private storm?: ReturnType<typeof stormEffect>;
+  private quake?: ReturnType<typeof icequakeEffect>;
+  private faults?: ReturnType<typeof planIcequake>;
   private craterPixels: Uint8ClampedArray;
   private stuns = new Map<string, number>();
   private prints = new Map<string, Point & { water: boolean; left: number; until: number }>();
@@ -495,6 +500,16 @@ export class SummerPlains {
     return (this.stuns.get(p.id) ?? -Infinity) - this.elapsed;
   }
 
+  // Send one match-clock deadline, even for an otherwise idle runner.
+  freezeUntil(p: Player) {
+    if (this.opts.fjord && this.stunned(p)) return this.stuns.get(p.id);
+  }
+
+  syncFreeze(p: Player, until: unknown) {
+    if (this.opts.fjord && typeof until === 'number' && Number.isFinite(until) && until > this.elapsed)
+      this.stuns.set(p.id, Math.min(until, this.elapsed + freezeMs));
+  }
+
   stunned(p: Player) {
     return this.stunRemaining(p) > 0;
   }
@@ -636,7 +651,11 @@ export class SummerPlains {
     this.lastEvent = event?.name;
     this.surge = event?.name === 'Power surge' && event.age >= 0;
     const shower = this.schedule.find((e) => e.name === 'Meteor shower');
-    if (shower) this.meteors(t - shower.start, controlled);
+    if (shower) {
+      const age = t - shower.start;
+      if (this.opts.fjord) this.icequake(age, controlled);
+      else this.meteors(age, controlled);
+    }
     if (this.opts.inferno) this.updateVents(t, controlled);
     for (const p of players) if (p.character.spriteId !== 'mira') this.trail(p, t);
     const wet = !!me && this.wading(me.x, me.y);
@@ -709,10 +728,12 @@ export class SummerPlains {
       me &&
       ((t >= 6000 && t < 7600) ||
         (crust(t) === 'breaking' && crossings.some((point) => distance(me, point) < 350)));
-    const lightning = this.opts.ruins && event?.name === 'Meteor shower';
+    const hazard = event?.name === 'Meteor shower';
+    const eventName =
+      hazard && this.opts.fjord ? 'Icequake' : hazard && this.opts.ruins ? 'Arcane storm' : event?.name;
     const retracting = this.opts.inferno && t % 12000 >= 4800 && t % 12000 < 6800;
     const hud: PlainsHudState = {
-      meteorWarning: event?.name === 'Meteor shower' && event.age < 0,
+      meteorWarning: hazard && event.age < 0,
       held: bag?.held,
       active,
       seconds: active ? Math.ceil((bag.until - t) / 1000) : undefined,
@@ -720,7 +741,7 @@ export class SummerPlains {
         this.opts.ruins && t >= 2500 && t < 6500
           ? 'Follow matching gates'
           : event
-            ? `${lightning ? 'Arcane storm' : event.name} ${
+            ? `${eventName} ${
                 event.age < 0
                   ? `in ${Math.ceil(-event.age / 1000)}…`
                   : `· ${Math.ceil((9000 - event.age) / 1000)}s`
@@ -735,10 +756,8 @@ export class SummerPlains {
       instruction:
         this.opts.ruins && t >= 2500 && t < 6500
           ? 'Every trip switches the pairs'
-          : event
-            ? lightning
-              ? 'Dodge the violet runes!'
-              : instructions[event.name]
+          : eventName
+            ? instructions[eventName]
             : retracting
               ? 'Take the upper or lower bridge'
               : crossing
@@ -755,6 +774,26 @@ export class SummerPlains {
       prev.seconds !== hud.seconds
     ) {
       usePlainsHud.setState(hud);
+    }
+  }
+
+  private icequake(age: number, players: Player[]) {
+    if (age < 0) return;
+    if (age >= 9000) {
+      this.quake?.destroy();
+      this.quake = undefined;
+      return;
+    }
+    this.faults ??= planIcequake(this.opts.seed, this.opts.inClearing);
+    this.quake ??= icequakeEffect(this.scene);
+    this.quake.draw(this.faults, age);
+    for (const p of players) {
+      if (!this.skating(p) || this.stunned(p) || p.isInvincible || this.active(p) === 'shell') continue;
+      const feet = { x: p.x, y: p.y + 22 };
+      if (!this.faults.some((fault) => caughtInIce(fault, age, feet))) continue;
+      // A freeze outlasts the eruption, so a runner cannot get hit twice.
+      this.stuns.set(p.id, this.elapsed + freezeMs);
+      this.opts.label(p, 'FROZEN!', '#affaff');
     }
   }
 
