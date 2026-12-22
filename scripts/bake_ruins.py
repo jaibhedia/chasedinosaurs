@@ -12,7 +12,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 archive = zipfile.ZipFile(sys.argv[1])
 rng = random.Random(42)
@@ -133,9 +133,67 @@ altar = sheet("altar 224x288 - standing on grass").crop((0, 0, 224, 288))
 fountain = sheet("shrine or fountain 160x128-on grass").crop((0, 0, 160, 128))
 world = Image.new("RGBA", (W, H))
 draw = ImageDraw.Draw(world)
-for y in range(0, H, 32):
-    for x in range(0, W, 32):
-        world.paste(water.crop((0, 32, 32, 64)), (x, y))
+# Keep cosmetic variation independent of the original scenery seed.
+weather = random.Random(718)
+
+
+def canals():
+    # Shade the water from the same plan as the stone. The south faces
+    # reach the waterline 46 pixels below the walkable lip.
+    bank = Image.new("L", (W, H))
+    pen = ImageDraw.Draw(bank)
+    for x, y in floor:
+        u, v = xy(x * 128 - 64, y * 128 - 64)
+        pen.rectangle((u, v, u + 63, v + 63 + 46), 255)
+    waves = [water.crop((i, 32, i + 32, 64)) for i in range(0, 256, 32)]
+    for y in range(0, H, 32):
+        for x in range(0, W, 32):
+            world.paste(weather.choice(waves), (x, y))
+    # Broad teal shallows with a much tighter cast shadow under the masonry.
+    # Stepped values preserve the tileset's pixel palette at game scale.
+    world.paste(
+        (33, 104, 146),
+        (0, 0, W, H),
+        bank.filter(ImageFilter.BoxBlur(96)).point(
+            lambda a: max(0, 120 - (a // 20) * 22)
+        ),
+    )
+    world.paste(
+        (92, 247, 249),
+        (0, 0, W, H),
+        bank.filter(ImageFilter.BoxBlur(38)).point(lambda a: min(174, (a // 23) * 32)),
+    )
+    shade = Image.new("L", (W, H))
+    shade.paste(bank, (9, 13))
+    world.paste(
+        (25, 67, 126),
+        (0, 0, W, H),
+        shade.filter(ImageFilter.BoxBlur(7)).point(lambda a: (a // 48) * 32),
+    )
+
+
+canals()
+# Outlets beneath the orchard, galleries and aqueduct. Each has open
+# water below it, clear of the walkable ledge and of the next bank.
+outlets = {
+    (-10, -4),
+    (-4, -7),
+    (2, -7),
+    (8, -8),
+    (9, -4),
+    (14, -1),
+    (-7, 0),
+    (8, 0),
+    (-15, 5),
+    (-12, 5),
+    (5, 3),
+    (6, 9),
+    (10, 9),
+    (-3, 10),
+    (2, 10),
+    (14, 10),
+}
+spouts = []
 
 # Cut stone retaining walls, with cut-outs for the bridges. Draw all faces
 # before the ground so adjacent cells never occlude a walkable surface.
@@ -151,10 +209,30 @@ for x, y in floor:
             draw.rectangle((u, v, u + 63, v + d), color)
         for i in (0, 32):
             world.alpha_composite(tile.crop((0, 320, 32, 380)), (u + i, v - 18))
+        if (x, y) in outlets:
+            world.alpha_composite(tile.crop((160, 352, 192, 380)), (u + 16, v + 14))
+            spouts.append([2 * (u + 32), 2 * (v + 34)])
+        # Let a few strands of ivy trail below the repeated stone course.
+        for _ in range(weather.randrange(4)):
+            a = u + weather.randrange(4, 60)
+            for j in range(weather.randrange(2, 7)):
+                b = v + 32 + j * 2
+                a += weather.choice([-1, 0, 1])
+                draw.line((a, b, a, b + 2), "#293941")
+                draw.line((a, b, a + (-2 if j % 2 else 2), b + 1), "#68a253")
         for i in range(8):
             a = u + rng.randrange(60)
             b = v + 45 + rng.randrange(8)
             draw.line((a, b, a + 6, b), "#a4ecdc")
+
+# Carry the wear from exposed bridge stones into their approaches, even
+# where several bridges intersect. Use the local paving underneath.
+wear = Image.new("L", (W, H))
+for (x, y), material in floor.items():
+    if material == "bridge":
+        u, v = xy(x * 128 - 64, y * 128 - 64)
+        wear.paste(92, (u, v, u + 64, v + 64))
+wear = wear.filter(ImageFilter.BoxBlur(34)).point(lambda a: a // 12 * 12)
 
 for (x, y), material in floor.items():
     u, v = xy(x * 128 - 64, y * 128 - 64)
@@ -162,12 +240,12 @@ for (x, y), material in floor.items():
     tx = 576 + 32 * rng.randrange(4) if turf else 736 + 32 * rng.randrange(3)
     ty = 160 + 32 * rng.randrange(2) if turf else 384
     ground = tile.crop((tx, ty, tx + 64, ty + 64))
-    if material == "bridge":
-        ground = Image.blend(ground, Image.new("RGBA", (64, 64), "#a67848"), 0.4)
-    elif not turf and y < -5:
-        ground = Image.blend(ground, Image.new("RGBA", (64, 64), "#7791ab"), 0.32)
-    elif not turf and x >= 9:
-        ground = Image.blend(ground, Image.new("RGBA", (64, 64), "#c78053"), 0.28)
+    if not turf:
+        if y < -5:
+            ground = Image.blend(ground, Image.new("RGBA", (64, 64), "#7791ab"), 0.32)
+        elif x >= 9:
+            ground = Image.blend(ground, Image.new("RGBA", (64, 64), "#c78053"), 0.28)
+        ground.paste("#a67848", (0, 0, 64, 64), wear.crop((u, v, u + 64, v + 64)))
     world.paste(ground, (u, v))
     if not turf and material != "bridge" and rng.randrange(4) == 0:
         i, j = 832 + 32 * rng.randrange(3), 288 + 32 * rng.randrange(3)
@@ -257,9 +335,29 @@ def solid(kind, img, x, y, width, depth, anchor):
     sx += img.width + 2
     height = max(height, img.height)
     objects.append([kind, 2 * u - width // 2, 2 * v - depth // 2, width, depth])
-    if kind != "jamb":
-        draw.ellipse(
-            (u - width // 3, v - depth // 3, u + width // 3, v + depth // 3), "#56445a"
+    if kind not in ("jamb", "obelisk"):
+        # Contact shade and a short cast silhouette instead of an opaque
+        # oval (particularly conspicuous under the broken walls).
+        shadow = img.getchannel("A").resize(
+            (img.width, img.height // 3), Image.Resampling.NEAREST
+        )
+        shadow = shadow.transform(
+            (img.width + anchor // 3, shadow.height),
+            Image.Transform.AFFINE,
+            (1, 1, -anchor // 3, 0, 1, 0),
+        )
+        shadow = shadow.transpose(Image.Transpose.FLIP_TOP_BOTTOM).point(
+            lambda a: a * 0.32
+        )
+        world.paste(
+            "#362843", (u - img.width // 2, v - (img.height - anchor) // 3), shadow
+        )
+        contact = Image.new("L", (width // 2 + 10, depth // 2 + 4))
+        ImageDraw.Draw(contact).ellipse(
+            (0, 0, contact.width - 1, contact.height - 1), 122
+        )
+        world.paste(
+            "#342640", (u - contact.width // 2, v - contact.height // 2), contact
         )
 
 
@@ -344,6 +442,17 @@ for x, y in [
 ]:
     tree = atlas.crop(rng.choice([(8, 0, 114, 188), (136, 0, 242, 188)]))
     solid("trunk", tree, x * 128, y * 128, 64, 62, 160)
+    # Small autumn leaf drifts where the canopy hangs over the paving.
+    u, v = xy(x * 128, y * 128)
+    for _ in range(18):
+        a = u + weather.randrange(-50, 78)
+        b = v + weather.randrange(-18, 43)
+        if ((a - W // 2 + 32) // 64, (b - H // 2 + 32) // 64) not in floor:
+            continue
+        draw.line((a, b + 1, a + 3, b + 1), "#794742")
+        draw.line(
+            (a + 1, b, a + 3, b - 1), weather.choice(["#e5973e", "#fdc756", "#bc6937"])
+        )
     world.alpha_composite(
         atlas.crop((263, 63, 319, 99)), xy(x * 128 - 96, y * 128 - 34)
     )
@@ -404,5 +513,8 @@ def save(img, name):
 save(world, "whispering-ruins")
 save(foreground, "ruins-overhang")
 Path("src/scene/ruinsLayout.json").write_text(
-    json.dumps(dict(paths=paths, objects=objects, pieces=pieces, lights=lights)) + "\n"
+    json.dumps(
+        dict(paths=paths, objects=objects, pieces=pieces, lights=lights, spouts=spouts)
+    )
+    + "\n"
 )

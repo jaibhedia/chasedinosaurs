@@ -177,16 +177,20 @@ export function paintRuins(scene: Phaser.Scene, players: () => { x: number; y: n
   });
   const lights = scene.add.graphics().setDepth(-6);
   const water: [number, number][] = [];
-  for (let i = 0; i < 1800; i++) {
-    const x = (i * 941) % 5760,
-      y = (i * 673) % 3584;
+  function inCanal(x: number, y: number) {
     let inside = false;
     for (const path of island)
       path.forEach((p, j) => {
         const q = path[(j + 1) % path.length];
         if (p.x > x && p.y > y !== q.y > y) inside = !inside;
       });
-    if (!inside) water.push([x, y]);
+    return !inside;
+  }
+  for (let i = 0; i < 1800; i++) {
+    const x = (i * 941) % 5760,
+      y = (i * 673) % 3584;
+    // A south-facing wall fills the first 100px below the walkable lip.
+    if (inCanal(x, y) && inCanal(x, y - 100) && inCanal(x - 16, y) && inCanal(x + 32, y)) water.push([x, y]);
   }
   let last = -1;
   return (time: number) => {
@@ -205,6 +209,24 @@ export function paintRuins(scene: Phaser.Scene, players: () => { x: number; y: n
       if (!view.contains(x, y)) continue;
       const phase = (tick + x) % 32;
       lights.fillStyle(0x91f7fd, 0.45 * Math.sin((phase * Math.PI) / 32)).fillRect(x + phase - 16, y, 16, 3);
+    }
+    for (const [x, y] of layout.spouts) {
+      if (x < view.left - 44 || x > view.right + 44 || y < view.top - 60 || y > view.bottom) continue;
+      // A short ribbon from the arch breaks up into foam and two wakes.
+      const phase = tick + Math.floor(x / 128);
+      lights.fillStyle(0x16315c, 0.6).fillRect(x - 14, y + 6, 32, 34);
+      for (let i = -3; i <= 3; i++) {
+        const drop = (phase * 3 + i * 7 + 32) % 16;
+        const u = x + i * 4;
+        lights.fillStyle(i % 2 ? 0x4097b9 : 0x51c7cc).fillRect(u - 2, y, 4, 36);
+        lights.fillStyle(0xb3f9ee, 0.82).fillRect(u - 2, y + drop * 2, 2, 6);
+        lights.fillStyle(0xb3f9ee).fillRect(u - 4, y + 34 - (drop % 4) * 2, 8, 6);
+      }
+      for (const side of [-1, 1]) {
+        const age = (phase + 16) % 12;
+        lights.fillStyle(0x80e5ed, 1 - age / 12).fillRect(x + side * (14 + age * 2) - 5, y + 36, 10, 2);
+        lights.fillStyle(0x6fcddf, 0.7).fillRect(x + side * 12 - 10, y + 40 + (age % 6), 20, 2);
+      }
     }
   };
 }
