@@ -36,10 +36,12 @@ test('Keep: spawns, items and both gate mouths stay accessible when the lava is 
   }
 });
 
-test('Keep: bridges are permanent, cooled crossings warn before reopening as lava', () => {
+test('Keep: center decks retract while the outer bridges stay safe and the stones cool', () => {
   for (const row of bridges)
     for (const side of [-1, 1]) {
       assert.equal(molten(w / 2 + side * riverX(row), h / 2 + row, 0), false);
+      assert.equal(molten(w / 2 + side * riverX(row), h / 2 + row, 7000), row === 0);
+      assert.equal(molten(w / 2 + side * riverX(row), h / 2 + row, 12000), false);
     }
   for (const p of crossings) {
     assert.ok(molten(p.x, p.y, 5999));

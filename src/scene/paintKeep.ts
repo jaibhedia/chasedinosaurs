@@ -1,6 +1,17 @@
 import type Phaser from 'phaser';
 import { ONLINE_SIZE } from '../../server/src/plains';
-import { bank, bridges, crossings, crust, keepCoast, keepRuins, riverX, ventPhase, vents } from './inferno';
+import {
+  bank,
+  bridges,
+  crossings,
+  crust,
+  deckGap,
+  keepCoast,
+  keepRuins,
+  riverX,
+  ventPhase,
+  vents,
+} from './inferno';
 
 // Carved tyrant heads facing the courtyard. The bottom two courses are the plinth.
 const tyrant = [
@@ -94,6 +105,20 @@ export function paintKeep(scene: Phaser.Scene) {
         }
         x += a;
       }
+    // Red earth in the side galleries; leave a paved processional road
+    // down the center and across the three permanent bridge levels.
+    const earth = scene.textures.get('inferno-terrain').getSourceImage() as HTMLImageElement;
+    for (const side of [-1, 1]) {
+      const x = side < 0 ? 0 : W / 2 + 166;
+      for (const [row, depth] of [
+        [0, 218],
+        [278, 140],
+        [478, 140],
+        [678, 218],
+      ]) {
+        c.drawImage(earth, x, row, W / 2 - 166, depth, x, row, W / 2 - 166, depth);
+      }
+    }
     // The egg mosaic serves as a compass when cutting back through the middle.
     for (let y = -91; y <= 91; y++)
       for (let x = -91; x <= 91; x++) {
@@ -123,6 +148,7 @@ export function paintKeep(scene: Phaser.Scene) {
           box(['#bd3025', '#ff6920', '#ffa82a'][rand(3)], x + rand(31) - 17, y, rand(6) + 1, 2);
       }
       for (const row of bridges) {
+        if (row === 0) continue;
         const x = W / 2 + (side * riverX(row)) / 4 - 54,
           y = H / 2 + row / 4;
         box('#291c2b', x, y - 24, 108, 54);
@@ -136,6 +162,7 @@ export function paintKeep(scene: Phaser.Scene) {
       }
     }
     for (const rock of rocks) {
+      if (rock.id.startsWith('bastion-')) continue;
       const x = rock.x / 4,
         y = rock.y / 4,
         a = rock.width / 4,
@@ -213,12 +240,43 @@ export function paintKeep(scene: Phaser.Scene) {
       for (let i = 0; i < 55; i++) {
         const y = h / 2 - 1210 + ((i * 97 + tick * 5) % 2420);
         const x = w / 2 + side * riverX(y - h / 2) + ((i * 41) % 130) - 65;
-        if (!view.contains(x, y) || bridges.some((row) => Math.abs(y - h / 2 - row) < 125) || bank(x, y) > 0)
+        if (
+          !view.contains(x, y) ||
+          bridges.some((row) => row !== 0 && Math.abs(y - h / 2 - row) < 125) ||
+          bank(x, y) > 0
+        )
           continue;
         fx.fillStyle(0xffdb54)
           .fillRect(x, y, 12, 4)
           .fillRect(x + 4, y - 4, 4, 4);
       }
+    const gap = deckGap(t);
+    const alert = t % 12000 >= 4800 && t % 12000 < 6000;
+    for (const side of [-1, 1]) {
+      const mid = w / 2 + side * riverX(0),
+        top = h / 2 - 90;
+      for (const dir of [-1, 1]) {
+        for (let j = 0; j < 6; j++) {
+          const offset = gap + j * 36;
+          if (offset >= 216) break;
+          const width = Math.min(36, 216 - offset);
+          const x = mid + (dir < 0 ? -offset - width : offset);
+          fx.fillStyle(0x291b2a).fillRect(x, top, width, 190);
+          fx.fillStyle(0x875955).fillRect(x, top + 4, Math.max(0, width - 3), 172);
+          fx.fillStyle(0xc38a61).fillRect(x, top + 4, Math.min(5, width), 172);
+          for (const dy of [12, 148]) {
+            fx.fillStyle(0x352435).fillRect(x, top + dy, width, 20);
+            if (width > 22)
+              fx.fillStyle(alert && tick % 5 < 3 ? 0xff481e : 0xf4bc60).fillRect(
+                x + 12,
+                top + dy + 4,
+                10,
+                10,
+              );
+          }
+        }
+      }
+    }
     if (phase !== 'hot')
       for (const p of crossings) {
         for (let j = -2; j <= 2; j++)

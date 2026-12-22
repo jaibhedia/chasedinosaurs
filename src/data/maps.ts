@@ -11,14 +11,14 @@ export const gameMaps: GameMap[] = [
   {
     id: 'fjord',
     name: 'Frostbite Fjord',
-    description: 'Drift faster on blue ice. Cut onto snow for grip.',
+    description: 'Drift around the ice loops or cut through the pines.',
     width: 5760,
     height: 3584,
   },
   {
     id: 'inferno',
     name: 'Inferno Keep',
-    description: 'Cross cooled lava. Dodge erupting vents.',
+    description: 'Race the drawbridges or flank through the fortress.',
     width: 5760,
     height: 3584,
   },

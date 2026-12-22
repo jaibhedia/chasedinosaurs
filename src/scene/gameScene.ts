@@ -10,6 +10,7 @@ import { fjordCoast } from './fjord';
 import { paintFjord } from './paintFjord';
 import { keepCoast } from './inferno';
 import { paintKeep } from './paintKeep';
+import { terrainLayers } from './terrainLayers';
 import { island, paintRuins, ruinsBanks, ruinsObjects, shutters } from './ruins';
 import { RuinsRoutes } from './ruinsRoutes';
 import { paintValley } from './landscape';
@@ -324,6 +325,9 @@ export class GameScene extends Phaser.Scene {
     preloadPlains(this);
     // Prefix every load with the Vite base URL so assets resolve under any base path.
     const base = import.meta.env.BASE_URL;
+    if (this.mapId === 'fjord' || this.mapId === 'inferno') {
+      this.load.image(`${this.mapId}-terrain`, `${base}assets/${this.mapId}-terrain.webp`);
+    }
     if (this.mapId === 'ruins') {
       this.load.image('ruins-island', `${base}assets/whispering-ruins.webp`);
       this.load.image('ruins-overhang', `${base}assets/ruins-overhang.webp`);
@@ -550,17 +554,19 @@ export class GameScene extends Phaser.Scene {
     } else if (inferno) {
       this.clearing = new Clearing(this.mapWidth, this.mapHeight, keepCoast);
       const keep = paintKeep(this);
-      this.ripple = keep.animate;
-      objects = keep.rocks.concat(this.clearing.forest);
+      objects = keep.rocks.concat(ruinsBanks(this.clearing.forest));
+      const layers = terrainLayers(this, false, keep.rocks, () => this.gsPlayers);
+      this.ripple = t => { keep.animate(t); layers(t); };
     } else if (fjord) {
       this.clearing = new Clearing(this.mapWidth, this.mapHeight, fjordCoast(this.mapWidth, this.mapHeight));
       objects = paintFjord(this, this.clearing, this.mapWidth, this.mapHeight);
+      this.ripple = terrainLayers(this, true, objects, () => this.gsPlayers);
     } else objects = this.buildGrassland();
     this.registerAnimations();
     this.setDinoTextureFilter();
     this.registerPropFrames();
     this.gsObjects = objects;
-    this.ruinsRoutes = undefined;
+    this.ruinsRoutes = fjord || inferno ? new RuinsRoutes(this.mapWidth, this.mapHeight, this.bodyWall) : undefined;
     setGameObjects(objects);
     objects.forEach(obj => this.createObjSprite(obj));
 

@@ -2,9 +2,21 @@ import * as Phaser from 'phaser';
 import { creek } from './clearing';
 import { iceDistance } from './fjord';
 import { ruinsSignals } from './ruins';
+import { threshold } from './terrainLayers';
 import { stormEffect, strikeWindow } from './ruinsMagic';
-import { activate, nearby, cooldown, cuts, fountains, guardians, closedDoors, warning, radius, type Ritual } from '../../server/src/ruins';
-import { crossings, crust, molten, ventPhase, vents } from './inferno';
+import {
+  activate,
+  nearby,
+  cooldown,
+  cuts,
+  fountains,
+  guardians,
+  closedDoors,
+  warning,
+  radius,
+  type Ritual,
+} from '../../server/src/ruins';
+import { crossings, crust, deckGap, molten, riverX, ventPhase, vents } from './inferno';
 import {
   collect,
   consume,
@@ -49,7 +61,8 @@ export function preloadPlains(scene: Phaser.Scene) {
       frameHeight: 64,
     });
   scene.load.spritesheet('plains-mud', `${import.meta.env.BASE_URL}assets/plains/mud.png`, mudFrame);
-  for (const id of assets) scene.load.image(`plains-${id}`, `${import.meta.env.BASE_URL}assets/plains/${id}.png`);
+  for (const id of assets)
+    scene.load.image(`plains-${id}`, `${import.meta.env.BASE_URL}assets/plains/${id}.png`);
 }
 
 export function terrain(w: number, h: number) {
@@ -83,7 +96,7 @@ interface Options {
   roomCode: string | null;
   uid: string;
   restored?: FieldState;
-  doors: (mask:number)=>void;
+  doors: (mask: number) => void;
   dash: (player: Player) => void;
   transit: (player: Player, exit: Point) => void;
   impact: (player: Player, origin: Point) => void;
@@ -145,6 +158,7 @@ export class SummerPlains {
     this.points = plan.points;
     this.schedule = plan.schedule;
     this.portals = landmarks(w, h, opts.ruins).portals;
+    if (opts.fjord || opts.inferno) for (const p of this.portals) threshold(scene, p, opts.fjord);
     for (const p of this.portals) scene.add.ellipse(p.x, p.y + 21, 60, 12, 0x472d15, 0.35).setDepth(-4);
     const portalTexture = opts.ruins
       ? 'ruins-gate'
@@ -166,7 +180,7 @@ export class SummerPlains {
         .setBlendMode(Phaser.BlendModes.ADD),
       aura: scene.add.graphics({ x: p.x, y: p.y }).setDepth(-2.5),
       label: scene.add
-        .text(p.x, p.y + (opts.ruins ? 78 : 34), '', {
+        .text(p.x, p.y + (opts.ruins || opts.fjord || opts.inferno ? 78 : 34), '', {
           fontFamily: 'VT323',
           fontSize: '18px',
           color: '#ffe29a',
@@ -345,6 +359,7 @@ export class SummerPlains {
   }
 
   private gateColor(index: number) {
+    if (this.opts.fjord) return '#1947a4';
     if (!this.opts.ruins) return '#ffa63a';
     return index === 0 || gateExit(index, this.state.route) === 0 ? '#65fff2' : '#ff9bff';
   }
@@ -376,7 +391,10 @@ export class SummerPlains {
         const rise = (tick + 13 * n) % 59;
         const x = (n % 2 ? -1 : 1) * Math.round(21 + 5 * Math.sin(n + tick / 8)) * 2;
         const y = 12 - rise * 2;
-        aura.fillStyle(this.opts.ruins ? tint : n % 3 ? 0xfff4ba : 0xffb638, Math.sin((Math.PI * rise) / 59));
+        aura.fillStyle(
+          this.opts.ruins ? tint : this.opts.fjord ? 0xceffff : n % 3 ? 0xfff4ba : 0xffb638,
+          Math.sin((Math.PI * rise) / 59),
+        );
         aura.fillRect(x, y, 2, 2);
         if ((rise + n) % 31 < 3) aura.fillRect(x - 2, y, 6, 2).fillRect(x, y - 2, 2, 6);
       }
@@ -428,6 +446,15 @@ export class SummerPlains {
   }
 
   private trail(p: Player, t: number) {
+    const snow = this.opts.fjord && !this.skating(p);
+    if (snow && !this.prints.has(p.id)) {
+      this.prints.set(p.id, { x: p.x, y: p.y, water: false, left: 6, until: t + 3000 });
+      return;
+    }
+    if (this.opts.fjord && !snow) {
+      this.prints.delete(p.id);
+      return;
+    }
     const water = this.wading(p.x, p.y);
     if (water || this.onMud(p)) {
       this.prints.set(p.id, { x: p.x, y: p.y, water, left: 3, until: t + 1600 });
@@ -447,16 +474,21 @@ export class SummerPlains {
       .graphics({ x: p.x - side * Math.sin(angle), y: p.y + 22 + side * Math.cos(angle) })
       .setRotation(angle)
       .setDepth(-3.8)
-      .setAlpha(0.28 * mark.left);
+      .setAlpha(snow ? 0.65 : 0.28 * mark.left);
     foot
-      .fillStyle(mark.water ? 0x4baeb9 : 0x704129)
+      .fillStyle(snow ? 0x4e8ca5 : mark.water ? 0x4baeb9 : 0x704129)
       .fillRect(-6, -4, 9, 9)
       .fillRect(3, -2, 6, 4)
       .fillRect(3, -7, 4, 4)
       .fillRect(3, 4, 4, 4)
       .fillRect(-11, 3, 3, 3);
-    foot.fillStyle(mark.water ? 0xc5f8fc : 0xc08546).fillRect(-4, -3, 5, 2);
-    this.scene.tweens.add({ targets: foot, alpha: 0, duration: 1050, onComplete: () => foot.destroy() });
+    foot.fillStyle(snow || mark.water ? 0xc5f8fc : 0xc08546).fillRect(-4, -3, 5, 2);
+    this.scene.tweens.add({
+      targets: foot,
+      alpha: 0,
+      duration: snow ? 2400 : 1050,
+      onComplete: () => foot.destroy(),
+    });
     mark.x = p.x;
     mark.y = p.y;
     if (!--mark.left) this.prints.delete(p.id);
@@ -495,6 +527,23 @@ export class SummerPlains {
       color: this.elapsed < this.state.gateUntil ? '#796449' : this.gateColor(i),
       kind: 'portal',
     }));
+    if (this.opts.inferno && crust(this.elapsed) !== 'hot') {
+      for (const p of crossings)
+        dots.unshift({
+          ...p,
+          kind: 'crossing',
+          color: crust(this.elapsed) === 'breaking' ? '#ffca5e' : '#cfbeab',
+        });
+      if (deckGap(this.elapsed) > 0)
+        for (const side of [-1, 1]) {
+          dots.unshift({
+            x: this.opts.w / 2 + side * riverX(0),
+            y: this.opts.h / 2,
+            kind: 'crossing',
+            color: '#ff8125',
+          });
+        }
+    }
     for (const d of this.drops)
       if (d.visible) dots.push({ x: d.x, y: d.y, color: '#5fcde4', kind: 'pickup' });
     return dots;
@@ -664,6 +713,7 @@ export class SummerPlains {
       ((t >= 6000 && t < 7600) ||
         (crust(t) === 'breaking' && crossings.some((point) => distance(me, point) < 350)));
     const lightning = this.opts.ruins && event?.name === 'Meteor shower';
+    const retracting = this.opts.inferno && t % 12000 >= 4800 && t % 12000 < 6800;
     const hud: PlainsHudState = {
       meteorWarning: event?.name === 'Meteor shower' && event.age < 0,
       held: bag?.held,
@@ -678,19 +728,25 @@ export class SummerPlains {
                   ? `in ${Math.ceil(-event.age / 1000)}…`
                   : `· ${Math.ceil((9000 - event.age) / 1000)}s`
               }`
-            : crossing
-              ? crust(t) === 'breaking'
-                ? 'Lava returning!'
-                : 'Lava shortcuts open'
-              : undefined,
+            : retracting
+              ? 'Center bridges retracting!'
+              : crossing
+                ? crust(t) === 'breaking'
+                  ? 'Lava returning!'
+                  : 'Lava shortcuts open'
+                : undefined,
       instruction:
         this.opts.ruins && t >= 2500 && t < 6500
           ? 'Every trip switches the pairs'
           : event
-            ? lightning ? 'Dodge the violet runes!' : instructions[event.name]
-            : crossing
-              ? 'Watch the stepping stones'
-              : undefined,
+            ? lightning
+              ? 'Dodge the violet runes!'
+              : instructions[event.name]
+            : retracting
+              ? 'Take the upper or lower bridge'
+              : crossing
+                ? 'Watch the stepping stones'
+                : undefined,
       showIntro: !!me && t >= 2500 && t < (this.opts.inferno ? 6000 : 7800) && !bag?.held && !active,
     };
     const prev = usePlainsHud.getState();
@@ -761,9 +817,8 @@ export class SummerPlains {
       const reach = point.scale * 25;
       if (sinceHit >= 0) {
         for (const p of players) {
-          const hit = this.storm ? distance(p,point) <= reach : this.inCrater(p,point);
-          if (!hit || p.isInvincible || this.active(p) === 'shell' || this.stunned(p))
-            continue;
+          const hit = this.storm ? distance(p, point) <= reach : this.inCrater(p, point);
+          if (!hit || p.isInvincible || this.active(p) === 'shell' || this.stunned(p)) continue;
           const key = `${point.at}:${point.x}:${point.y}:${p.id}`;
           if (this.hits.has(key)) continue;
           this.hits.add(key);
@@ -782,7 +837,7 @@ export class SummerPlains {
         continue;
       const { x: cx, y: cy } = point;
       if (this.storm) {
-        this.storm.draw(cx,cy,reach,sinceHit);
+        this.storm.draw(cx, cy, reach, sinceHit);
         continue;
       }
       const { ground, rock } = this.hazards[n++] ?? this.addHazard();

@@ -56,7 +56,7 @@ export interface MinimapDot {
   x: number;
   y: number;
   color: string;
-  kind: 'self' | 'agent' | 'human' | 'egg' | 'pickup' | 'portal';
+  kind: 'self' | 'agent' | 'human' | 'egg' | 'pickup' | 'portal' | 'crossing';
 }
 
 export interface Player {

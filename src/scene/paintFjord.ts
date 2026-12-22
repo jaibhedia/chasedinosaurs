@@ -1,6 +1,7 @@
 import type Phaser from 'phaser';
 import type { Clearing } from './clearing';
 import { iceDistance, spires } from './fjord';
+import { ruinsBanks } from './ruins';
 
 // Bake the shelf at one texel per 4 world pixels, including the facets and
 // cracks. No per-frame terrain drawing or random layout between clients.
@@ -50,29 +51,25 @@ export function paintFjord(scene: Phaser.Scene, shelf: Clearing, w: number, h: n
       c.fill();
     }
     c.clip();
+    c.drawImage(scene.textures.get('fjord-terrain').getSourceImage() as HTMLImageElement, 0, 0);
     const pixels = c.getImageData(0, 0, W, H);
     for (let y = 0; y < H; y++)
       for (let x = 0; x < W; x++) {
         const d = iceDistance(x * 4 - w / 2, y * 4 - h / 2);
+        if (d > 28) continue;
         const ripples = Math.sin(x / 17 + y / 7) + Math.sin(y / 13 - x / 29);
         const shade =
-          d > 28
-            ? ripples > 1.2
-              ? 0xdceff9
-              : ripples < -1.45
-                ? 0xb8d6ed
-                : 0xcbe5f5
-            : d > 0
-              ? 0xf2ffff
-              : d > -9
-                ? 0x488bb8
-                : d > -22
-                  ? 0x80e2eb
-                  : ripples > 1.25
-                    ? 0x76d7eb
-                    : ripples < -1.3
-                      ? 0x53b6da
-                      : 0x64c8e3;
+          d > 0
+            ? 0xf2ffff
+            : d > -9
+              ? 0x488bb8
+              : d > -22
+                ? 0x80e2eb
+                : ripples > 1.25
+                  ? 0x76d7eb
+                  : ripples < -1.3
+                    ? 0x53b6da
+                    : 0x64c8e3;
         const j = 4 * (y * W + x);
         pixels.data[j] = shade >> 16;
         pixels.data[j + 1] = (shade >> 8) & 255;
@@ -112,6 +109,7 @@ export function paintFjord(scene: Phaser.Scene, shelf: Clearing, w: number, h: n
     }
     // Draw each crystal as stepped scanlines. Dark bases mark solid footprints.
     for (const rock of rocks) {
+      if (rock.id.startsWith('woods-')) continue;
       const x = rock.x / 4,
         y = rock.y / 4,
         a = rock.width / 4,
@@ -146,5 +144,5 @@ export function paintFjord(scene: Phaser.Scene, shelf: Clearing, w: number, h: n
     texture.refresh();
   }
   scene.add.image(0, 0, key).setOrigin(0).setScale(4).setDepth(-10);
-  return rocks.concat(shelf.forest);
+  return rocks.concat(ruinsBanks(shelf.forest));
 }

@@ -29,12 +29,20 @@ everyone else hunts them. Whoever is holding it when the timer hits zero wins.
   The island uses [Rafael Matos's Ancient Ruins free demo](https://rafaelmatos.itch.io/epic-rpg-world-pack-free-demo-ancient-ruins-asset-tileset).
   To rebuild the level with Pillow, run `python3 scripts/bake_ruins.py /path/to/demo.zip`.
   Keep the source pack outside the repository; its artwork is subject to the artist's license.
-- **Inferno Keep** has two lava rivers and six permanent bridges. Lava slows
-  you to 42% speed. Cross on the temporary stones or use Sky Feather to glide
+- **Inferno Keep:** When the center drawbridges retract, flank through the
+  outer galleries, take one of four permanent bridges or cross on cooled stones.
+  Lava slows you to 42% speed. Use Sky Feather to glide
   over it. A flashing **!** means a vent is about to erupt and knock you back.
-- **Frostbite Fjord** has two crossing ice tracks. Skate 30% faster, drift through
-  corners, or cut across snow for grip. Sky feather gives full grip at ice speed.
+- **Frostbite Fjord:** Ride the outer loops, take the west straight or turn
+  through the diagonal east chute. Skate 30% faster, drift through corners,
+  or cut through snowy pine stands for grip. Footprints reveal recent tracks.
+  Sky Feather gives full grip at ice speed.
   Choose the arena in Solo or when creating a room. Quick Play picks one per room.
+  Terrain art: [Snowy Forest by MonkeyImage](https://monkeyimage.itch.io/snowy-forest-tileset)
+  and [Dungeon Gathering Fire Zone Expansion Free by Jose Javier (SnowHex)](https://snowhex.itch.io/dungeon-gathering-fire-zone-expansion).
+  To rebuild both layers, install Pillow and server dependencies, then run
+  `python3 scripts/bake_fire_ice.py "/path/to/snow tileset.png" "/path/to/All Tiles Free Ver..png"`.
+  Keep the original packs outside the repository.
 - **Summer Plains:** Wade through the western stream at 35% speed or take either bridge at full speed.
   Cut through the winding bamboo pass or circle the grove. Amber rifts link the
   east and west gates. Both close for two seconds after a crossing.

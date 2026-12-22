@@ -133,6 +133,9 @@ export const Minimap = memo(function Minimap({ isMobile = false }: { isMobile?: 
         {minimap.dots.map((d, i) => {
           const cx = Math.max(4, Math.min(W - 4, d.x * sx));
           const cy = Math.max(4, Math.min(H - 4, d.y * sy));
+          if (d.kind === 'crossing') {
+            return <rect key={i} x={cx-106*sx} y={cy-90*sy} width={212*sx} height={180*sy} fill={d.color} />;
+          }
           if (d.kind === 'portal') {
             return <circle key={i} cx={cx} cy={cy} r={3.5} stroke={d.color} fill="none" strokeWidth={2} />;
           }
