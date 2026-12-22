@@ -109,7 +109,7 @@ export class Match {
   }
 
   constructor(startAt: number, mapId = 'map-1') {
-    this.portals = landmarks(ONLINE_SIZE.w, ONLINE_SIZE.h, mapId === 'ruins').portals;
+    this.portals = landmarks(ONLINE_SIZE.w, ONLINE_SIZE.h, mapId).portals;
     this.plan = planPlains(startAt, true, ONLINE_SIZE.w, ONLINE_SIZE.h);
     this.startAt = startAt;
     this.playAt = startAt + COUNTDOWN_MS;

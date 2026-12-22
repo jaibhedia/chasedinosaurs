@@ -2,7 +2,6 @@ import * as Phaser from 'phaser';
 import { creek } from './clearing';
 import { iceDistance } from './fjord';
 import { ruinsSignals } from './ruins';
-import { threshold } from './terrainLayers';
 import { stormEffect, strikeWindow } from './ruinsMagic';
 import {
   activate,
@@ -55,11 +54,10 @@ export function preloadPlains(scene: Phaser.Scene) {
       frameWidth: 64,
       frameHeight: 64,
     });
-  for (const key of ['portal', 'fjord-portal', 'inferno-portal'])
-    scene.load.spritesheet(`plains-${key}`, `${import.meta.env.BASE_URL}assets/plains/${key}.png`, {
-      frameWidth: 48,
-      frameHeight: 64,
-    });
+  scene.load.spritesheet('plains-portal', `${import.meta.env.BASE_URL}assets/plains/portal.png`, {
+    frameWidth: 48,
+    frameHeight: 64,
+  });
   scene.load.spritesheet('plains-mud', `${import.meta.env.BASE_URL}assets/plains/mud.png`, mudFrame);
   for (const id of assets)
     scene.load.image(`plains-${id}`, `${import.meta.env.BASE_URL}assets/plains/${id}.png`);
@@ -113,7 +111,7 @@ export class SummerPlains {
   private schedule: ReturnType<typeof planPlains>['schedule'];
   private portals: Point[];
   private gates: {
-    sprite: Phaser.GameObjects.Image;
+    sprite?: Phaser.GameObjects.Image;
     glow: Phaser.GameObjects.Image;
     label: Phaser.GameObjects.Text;
     aura: Phaser.GameObjects.Graphics;
@@ -157,28 +155,27 @@ export class SummerPlains {
     const plan = planPlains(seed, online, w, h);
     this.points = plan.points;
     this.schedule = plan.schedule;
-    this.portals = landmarks(w, h, opts.ruins).portals;
-    if (opts.fjord || opts.inferno) for (const p of this.portals) threshold(scene, p, opts.fjord);
+    this.portals = landmarks(
+      w,
+      h,
+      opts.ruins ? 'ruins' : opts.fjord ? 'fjord' : opts.inferno ? 'inferno' : 'map-1',
+    ).portals;
     for (const p of this.portals) scene.add.ellipse(p.x, p.y + 21, 60, 12, 0x472d15, 0.35).setDepth(-4);
-    const portalTexture = opts.ruins
-      ? 'ruins-gate'
-      : opts.inferno
-        ? 'plains-inferno-portal'
-        : opts.fjord
-          ? 'plains-fjord-portal'
-          : 'plains-portal';
+    const arch = opts.inferno || opts.fjord;
     this.gates = this.portals.map((p) => ({
-      sprite: scene.add
-        .image(p.x, p.y, portalTexture)
-        .setOrigin(0.5, opts.ruins ? 96 / 112 : 0.92)
-        .setScale(2)
-        .setDepth(-3),
+      sprite: arch
+        ? undefined
+        : scene.add
+            .image(p.x, p.y, opts.ruins ? 'ruins-gate' : 'plains-portal')
+            .setOrigin(0.5, opts.ruins ? 96 / 112 : 0.92)
+            .setScale(2)
+            .setDepth(-3),
       glow: scene.add
         .image(p.x, p.y - 48, 'plains-glow')
         .setScale(2)
-        .setDepth(-3.5)
+        .setDepth(arch ? p.y + 0.1 : -3.5)
         .setBlendMode(Phaser.BlendModes.ADD),
-      aura: scene.add.graphics({ x: p.x, y: p.y }).setDepth(-2.5),
+      aura: scene.add.graphics({ x: p.x, y: p.y }).setDepth(arch ? p.y + 0.2 : -2.5),
       label: scene.add
         .text(p.x, p.y + (opts.ruins || opts.fjord || opts.inferno ? 78 : 34), '', {
           fontFamily: 'VT323',
@@ -369,10 +366,10 @@ export class SummerPlains {
     this.gates.forEach(({ sprite, label, aura, glow }, i) => {
       const color = this.gateColor(i);
       const tint = this.opts.ruins ? parseInt(color.slice(1), 16) : 0xffffff;
-      sprite.setTint(remaining ? 0x716b80 : tint);
-      glow.setTint(tint);
+      sprite?.setTint(remaining ? 0x716b80 : tint);
+      glow.setTint(this.opts.fjord ? 0x5bcfff : this.opts.inferno ? 0xff6021 : tint);
       sprite
-        .setFrame(remaining ? 0 : Math.floor(t / 105) % 16)
+        ?.setFrame(remaining ? 0 : Math.floor(t / 105) % 16)
         .setY(this.portals[i].y + (this.opts.ruins ? 0 : Math.round(4 * Math.sin(t / 410))));
       const destination = ['← West gate', 'East gate →', '↑ North gate', '↓ South gate'][
         gateExit(i, this.state.route)

@@ -31,16 +31,18 @@ everyone else hunts them. Whoever is holding it when the timer hits zero wins.
   Keep the source pack outside the repository; its artwork is subject to the artist's license.
 - **Inferno Keep:** When the center drawbridges retract, flank through the
   outer galleries, take one of four permanent bridges or cross on cooled stones.
+  The gates in the southwest and northeast vaults lead around the slag pits.
   Lava slows you to 42% speed. Use Sky Feather to glide
   over it. A flashing **!** means a vent is about to erupt and knock you back.
-- **Frostbite Fjord:** Ride the outer loops, take the west straight or turn
-  through the diagonal east chute. Skate 30% faster, drift through corners,
+- **Frostbite Fjord:** Follow the winding west channel or take the northern
+  fork around the eastern inlet. Skate 30% faster, drift through corners,
   or cut through snowy pine stands for grip. Footprints reveal recent tracks.
   Sky Feather gives full grip at ice speed.
   Choose the arena in Solo or when creating a room. Quick Play picks one per room.
   Terrain art: [Snowy Forest by MonkeyImage](https://monkeyimage.itch.io/snowy-forest-tileset)
   and [Dungeon Gathering Fire Zone Expansion Free by Jose Javier (SnowHex)](https://snowhex.itch.io/dungeon-gathering-fire-zone-expansion).
-  To rebuild both layers, install Pillow and server dependencies, then run
+  To rebuild both terrain layers, scenery atlases and frame tables, install
+  the server dependencies and `python3 -m pip install Pillow numpy scipy`, then run
   `python3 scripts/bake_fire_ice.py "/path/to/snow tileset.png" "/path/to/All Tiles Free Ver..png"`.
   Keep the original packs outside the repository.
 - **Summer Plains:** Wade through the western stream at 35% speed or take either bridge at full speed.

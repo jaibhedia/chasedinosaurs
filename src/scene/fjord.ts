@@ -1,119 +1,153 @@
+import { fjordGate, landmarks, pickupLanes } from '../../server/src/plains';
+import { Clearing } from './clearing';
 import type { GameObject } from './gameObject';
 
-// Clockwise: Clearing uses inward normals for the camera and bot targets.
+// The long western inlet pinches the river into a fast inside bend.
+// The eastern split wraps the tarn; the uphill bank is a slower snow cut.
+function roundBank(points: number[][]) {
+  for (let i = 0; i < 2; i++)
+    points = points.flatMap(([x, y], j) => {
+      const [u, v] = points[(j + 1) % points.length];
+      return [0.2, 0.8].map((k) => [x + k * (u - x), y + k * (v - y)]);
+    });
+  return points;
+}
 export function fjordCoast(w: number, h: number) {
   return [
-    [
-      [-2336, -520],
-      [-2020, -820],
-      [-1650, -820],
-      [-1490, -1120],
-      [-1160, -1360],
-      [-512, -1360],
-      [-300, -1152],
-      [-300, -736],
-      [-104, -508],
-      [120, -550],
-      [480, -1000],
-      [1180, -1080],
-      [1640, -880],
-      [1792, -690],
-      [2180, -690],
-      [2320, -520],
-      [2320, 520],
-      [2016, 620],
-      [1830, 560],
-      [1540, 940],
-      [1120, 1130],
-      [860, 1130],
-      [670, 1380],
-      [380, 1380],
-      [210, 1200],
-      [210, 680],
-      [0, 520],
-      [-420, 914],
-      [-1112, 1080],
-      [-1540, 920],
-      [-1880, 572],
-      [-2250, 560],
-      [-2336, 416],
-    ].map(([x, y]) => ({ x: w / 2 + x, y: h / 2 + y })),
-  ];
+    roundBank([
+      [-2410, -300],
+      [-2180, -920],
+      [-1520, -930],
+      [-1220, -1380],
+      [-340, -1350],
+      [-120, -1140],
+      [-310, -730],
+      [-30, -396],
+      [392, -616],
+      [680, -1130],
+      [1440, -1260],
+      [1910, -940],
+      [1970, -646],
+      [2340, -552],
+      [2450, 110],
+      [2140, 688],
+      [1760, 620],
+      [1370, 966],
+      [810, 980],
+      [632, 1340],
+      [112, 1320],
+      [-88, 1020],
+      [80, 598],
+      [-334, 404],
+      [-880, 824],
+      [-1080, 1170],
+      [-1750, 1110],
+      [-1850, 636],
+      [-2390, 548],
+    ]),
+    roundBank([
+      [730, 30],
+      [836, 302],
+      [1140, 354],
+      [1300, 82],
+      [1130, -134],
+      [916, -148],
+    ]),
+    roundBank([
+      [-1460, -300],
+      [-1272, -140],
+      [-916, -302],
+      [-962, -548],
+      [-1230, -570],
+    ]),
+  ].map((path) => path.map(([x, y]) => ({ x: w / 2 + x, y: h / 2 + y })));
 }
 
-// Two intersecting circuits. Negative inside the ice. Coordinates relative
-// to the egg so physics, ground pixels and the minimap agree at every zoom.
+// Smooth unions keep the fork between two skate runs free of square joins.
 export function iceDistance(x: number, y: number) {
-  const u = (Math.abs(x) - 915) / 1.18;
-  const circuit = Math.abs(Math.sqrt(u * u + y * y) - 770) - 164 + 12 * Math.sin(x / 65 + y / 49);
-  // A straight run through the west woods and a diagonal return in the east.
-  const chute = Math.max(Math.abs(y + 18 + 20 * Math.sin(x / 171)) - 87, Math.abs(x + 930) - 770);
-  const slalom = Math.max(
-    Math.abs(y - (x - 910) * 0.47 + 40 * Math.sin(x / 169)) - 98,
-    Math.abs(x - 910) - 880,
+  const west = Math.hypot((x + 1110) * 0.7, y + 111) - 676;
+  const east = Math.hypot((x - 1020) * 0.78, y + 18) - 708;
+  const bend = 185 * Math.sin(x / 373) + 62 * Math.sin(x / 202);
+  const river = Math.max(Math.abs(y - bend) - 172, Math.abs(x + 796) - 1140);
+  // An inside line below the crystal ridge joins the outside bend beyond
+  // the eastern gate. The outer route is longer but has room to drift.
+  const fork = Math.max(Math.abs(y + 285 + ((x - 976) / 51) ** 2) - 104, Math.abs(x - 960) - 786);
+  const a = Math.min(Math.abs(west) - 135, Math.abs(east) - 159);
+  const b = Math.min(river, fork);
+  // The gates sit on snow shelves so a skater can brake before entering.
+  const shelf = 206 - Math.hypot(Math.abs(x) - fjordGate.x, (y - Math.sign(x) * fjordGate.y) * 1.6);
+  return (
+    Math.max(shelf, Math.min(a, b) - Math.max(0, 100 - Math.abs(a - b)) ** 2 / 400) +
+    10 * Math.sin(x / 51 + y / 42) +
+    6 * Math.sin(x / 25 - y / 36)
   );
-  return Math.min(circuit, chute, slalom);
 }
 
-// Snowbound woods form the inside banks of the racing lines. Leave gaps
-// between stands for slower, high-grip cuts from one bend to another.
-export function groves(w: number, h: number): GameObject[] {
-  return [
-    [-1392, -372, 4, 2],
-    [-864, -344, 4, 2],
-    [-384, -304, 2, 2],
-    [-1472, 160, 3, 2],
-    [-1072, 172, 5, 2],
-    [-444, 152, 2, 3],
-    [-1136, -1280, 6, 2],
-    [-2192, -152, 2, 3],
-    [328, -508, 3, 2],
-    [824, -488, 4, 3],
-    [1300, -360, 3, 4],
-    [364, 84, 3, 2],
-    [824, 228, 3, 3],
-    [1192, 396, 2, 2],
-    [2056, -140, 2, 3],
-    [856, 896, 3, 2],
-    [-1324, -564, 2, 2],
-    [-968, 364, 2, 2],
-    [1016, -584, 2, 1],
-    [1396, -456, 2, 1],
-    [408, 276, 1, 2],
-    [300, 992, 1, 2],
-    [-1840, -724, 2, 1],
-    [1740, -636, 2, 1],
-    [-2232, 168, 2, 1],
-  ].map(([dx, dy, cols, rows], i) => ({
-    id: `woods-${i}`,
-    type: 'furniture',
-    color: '#195065',
-    x: w / 2 + dx,
-    y: h / 2 + dy,
-    width: cols * 96,
-    height: rows * 96,
-  }));
-}
-
-export function spires(w: number, h: number): GameObject[] {
-  const rocks: GameObject[] = [];
-  for (const side of [-1, 1]) {
-    for (const [dx, dy, width, height] of [
-      [150, 408, 100, 72],
-      [1670, 660, 124, 80],
-      [1500, -724, 128, 84],
-      [2160, -465, 112, 80],
-    ]) {
-      rocks.push({
-        id: `spire-${rocks.length}`,
-        type: 'furniture',
-        color: '#4853a0',
-        x: w / 2 + side * dx - width / 2,
-        y: h / 2 + side * dy - height / 2,
-        width,
-        height,
-      });
+// A stand is a set of individual rooted trees. Only trunks collide. Keep
+// the drift lines, pickup sites and the approaches to both arches clear.
+export function spires(w: number, h: number, shelf = new Clearing(w, h, fjordCoast(w, h))): GameObject[] {
+  const gates = landmarks(w, h, 'fjord').portals;
+  const sites = pickupLanes(w, h).flat().concat(gates);
+  const objects: GameObject[] = [];
+  function put(kind: string, x: number, y: number, width: number, height: number) {
+    objects.push({
+      id: `${kind}-${objects.length}`,
+      type: 'furniture',
+      color: '#1d4b62',
+      x: x - width / 2,
+      y: y - height / 2,
+      width,
+      height,
+    });
+  }
+  for (const p of gates) for (const side of [-1, 1]) put('jamb', p.x + side * 104, p.y, 72, 64);
+  for (const [x, y] of [
+    [860, -464],
+    [976, -480],
+    [1080, -460],
+  ]) {
+    put('spire', w / 2 + x, h / 2 + y, 88, 64);
+  }
+  let seed = 1709;
+  const roll = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
+  for (const [cx, cy, rx, ry] of [
+    [-2040, -464, 446, 520],
+    [-2096, 388, 352, 204],
+    [-1480, 920, 426, 272],
+    [-916, -1090, 740, 340],
+    [-564, -298, 264, 174],
+    [-868, 254, 324, 140],
+    [-1280, 54, 258, 144],
+    [-286, 250, 134, 137],
+    [55, -296, 160, 152],
+    [478, 268, 230, 134],
+    [940, 446, 382, 150],
+    [980, -948, 536, 286],
+    [1220, -212, 144, 106],
+    [1750, -732, 282, 354],
+    [2110, -20, 262, 572],
+    [1440, 762, 356, 212],
+    [344, 1160, 325, 196],
+  ]) {
+    for (let i = 0; i < 180; i++) {
+      const a = roll() * Math.PI * 2,
+        r = Math.sqrt(roll());
+      const dx = Math.round((cx + rx * r * Math.cos(a)) / 4) * 4,
+        dy = Math.round((cy + ry * r * Math.sin(a)) / 4) * 4;
+      const x = w / 2 + dx,
+        y = h / 2 + dy;
+      if (Math.abs(dx + 912 + dy * 0.35) < 100 && dy > 0 && dy < 510) continue;
+      if (iceDistance(dx, dy) < 48 || shelf.edge(x, y).distance < 56) continue;
+      if (
+        sites.some((p) => Math.hypot(x - p.x, y - p.y) < 110) ||
+        gates.some((p) => Math.hypot(x - p.x, y - p.y) < 222)
+      )
+        continue;
+      if (objects.some((o) => Math.hypot(x - o.x - o.width / 2, (y - o.y - o.height / 2) * 1.25) < 108))
+        continue;
+      const rock = roll() < 0.16;
+      put(rock ? 'spire' : 'pine', x, y, rock ? 88 : 60, rock ? 64 : 48);
     }
   }
-  return rocks.concat(groves(w, h));
+  return objects;
 }

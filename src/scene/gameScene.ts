@@ -6,8 +6,7 @@ import { drawItemEffect } from './itemEffects';
 import { Mirage, type Split } from './mirage';
 import { frameReporter } from './performance';
 import { Clearing, creekX } from './clearing';
-import { fjordCoast } from './fjord';
-import { paintFjord } from './paintFjord';
+import { fjordCoast, spires } from './fjord';
 import { keepCoast } from './inferno';
 import { paintKeep } from './paintKeep';
 import { terrainLayers } from './terrainLayers';
@@ -327,6 +326,7 @@ export class GameScene extends Phaser.Scene {
     const base = import.meta.env.BASE_URL;
     if (this.mapId === 'fjord' || this.mapId === 'inferno') {
       this.load.image(`${this.mapId}-terrain`, `${base}assets/${this.mapId}-terrain.webp`);
+      this.load.image(`${this.mapId}-scenery`, `${base}assets/${this.mapId}-scenery.webp`);
     }
     if (this.mapId === 'ruins') {
       this.load.image('ruins-island', `${base}assets/whispering-ruins.webp`);
@@ -555,12 +555,12 @@ export class GameScene extends Phaser.Scene {
       this.clearing = new Clearing(this.mapWidth, this.mapHeight, keepCoast);
       const keep = paintKeep(this);
       objects = keep.rocks.concat(ruinsBanks(this.clearing.forest));
-      const layers = terrainLayers(this, false, keep.rocks, () => this.gsPlayers);
+      const layers = terrainLayers(this, false, () => this.gsPlayers);
       this.ripple = t => { keep.animate(t); layers(t); };
     } else if (fjord) {
       this.clearing = new Clearing(this.mapWidth, this.mapHeight, fjordCoast(this.mapWidth, this.mapHeight));
-      objects = paintFjord(this, this.clearing, this.mapWidth, this.mapHeight);
-      this.ripple = terrainLayers(this, true, objects, () => this.gsPlayers);
+      objects = spires(this.mapWidth, this.mapHeight, this.clearing).concat(ruinsBanks(this.clearing.forest));
+      this.ripple = terrainLayers(this, true, () => this.gsPlayers);
     } else objects = this.buildGrassland();
     this.registerAnimations();
     this.setDinoTextureFilter();

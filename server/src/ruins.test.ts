@@ -13,7 +13,7 @@ const objects = ruinsObjects.concat(ruinsBanks(new Clearing(w, h, island).forest
 // Require a 30px passage, slightly wider than the game's 25px terrain probe.
 const blocked = (x: number, y: number) =>
   objects.some((o) => x + 15 > o.x && x - 15 < o.x + o.width && y + 15 > o.y && y - 15 < o.y + o.height);
-const gates = landmarks(w, h, true).portals;
+const gates = landmarks(w, h, 'ruins').portals;
 
 test('Ruins: feet stop on the south lip of bridges and terraces, not on the wall face', () => {
   for (const [dx, lip] of [

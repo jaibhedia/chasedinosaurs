@@ -19,6 +19,15 @@ const { w, h } = ONLINE_SIZE;
 test('Keep: spawns, items and both gate mouths stay accessible when the lava is hot', () => {
   const shelf = new Clearing(w, h, keepCoast);
   const rocks = keepRuins();
+  for (const vent of vents) {
+    assert.ok(shelf.edge(vent.x, vent.y).distance > 65, 'Grate overhangs a cliff');
+    for (const r of rocks) {
+      assert.ok(
+        vent.x < r.x - 60 || vent.x > r.x + r.width + 60 || vent.y < r.y - 55 || vent.y > r.y + r.height + 55,
+        `Grate overlaps ${r.id}`,
+      );
+    }
+  }
   const starts = [
     [0, 0],
     [96, 0],
@@ -26,7 +35,7 @@ test('Keep: spawns, items and both gate mouths stay accessible when the lava is 
     [0, 96],
     [0, -96],
   ].map(([x, y]) => ({ x: w / 2 + x, y: h / 2 + y }));
-  for (const p of [...starts, ...pickupLanes(w, h).flat(), ...landmarks(w, h).portals]) {
+  for (const p of [...starts, ...pickupLanes(w, h).flat(), ...landmarks(w, h, 'inferno').portals]) {
     assert.ok(shelf.edge(p.x, p.y).distance > 70);
     assert.ok(!molten(p.x, p.y + 22, 0), JSON.stringify(p));
     for (const vent of vents) assert.ok(Math.hypot(vent.x - p.x, vent.y - p.y) > 80);

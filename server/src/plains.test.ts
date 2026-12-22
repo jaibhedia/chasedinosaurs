@@ -5,7 +5,7 @@ import { drop, emptyField, eventAt, gateExit, landmarks, ONLINE_SIZE, planPlains
 
 test('Ruins: only accepted trips change the pairings, and all four gates share a cooldown', () => {
   const m = new Match(100, 'ruins');
-  const { portals } = landmarks(ONLINE_SIZE.w, ONLINE_SIZE.h, true);
+  const { portals } = landmarks(ONLINE_SIZE.w, ONLINE_SIZE.h, 'ruins');
   let now = m.playAt;
   for (const destination of [1, 2, 3]) {
     m.report('a', portals[0].x, portals[0].y, false, now);
@@ -22,7 +22,7 @@ test('Ruins: only accepted trips change the pairings, and all four gates share a
 
 test('Ruins: extended gate range only applies to the player with an active feather', () => {
   const m = new Match(100, 'ruins');
-  const { portals } = landmarks(ONLINE_SIZE.w, ONLINE_SIZE.h, true);
+  const { portals } = landmarks(ONLINE_SIZE.w, ONLINE_SIZE.h, 'ruins');
   const { x, y } = portals[2];
   m.field.bags.a = { active: 'feather', until: 7000 };
   for (const uid of ['a', 'b']) m.report(uid, x, y+145, false, m.playAt);
