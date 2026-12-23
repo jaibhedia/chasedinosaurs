@@ -42,7 +42,9 @@ everyone else hunts them. Whoever is holding it when the timer hits zero wins.
   Choose the arena in Solo or when creating a room. Quick Play picks one per room.
   To rebuild the original Undertow artwork, scenery atlas and frame table, install the server
   dependencies and `python3 -m pip install Pillow numpy scipy resvg-py`, then run
-  `python3 scripts/bake_undertow.py` from the repository root.
+  `python3 scripts/bake_undertow.py` from the repository root. Run `python3 scripts/bake_undertow_cast.py`
+  to rebuild the Fjord's illustrated runners and powered forms. Their 24-pose stride advances
+  one frame per eight world units, so contact follows movement even when skating or sprinting.
   To rebuild both arenas, run `python3 scripts/bake_fire_ice.py - "/path/to/All Tiles Free Ver..png"`
   with [Dungeon Gathering Fire Zone Expansion Free by Jose Javier (SnowHex)](https://snowhex.itch.io/dungeon-gathering-fire-zone-expansion)
   for Inferno. Keep the original pack outside the repository.
