@@ -1,7 +1,7 @@
 """Build the two arena paintings and depth-sorted scenery. See README for inputs.
 
-All distances, shorelines and object bases are sampled from the game. Draw
-at one pixel per three world units, then let Phaser scale by an integer.
+All distances, shorelines and object bases are sampled from the game.
+Inferno uses one pixel per three world units. The Fjord has its own print bake.
 """
 
 import json
@@ -15,9 +15,9 @@ from scipy.ndimage import distance_transform_edt as distance
 
 W, H = 1920, 1195
 Y, X = np.indices((H, W))
-snow = Image.open(sys.argv[1]).convert("RGBA")
+# Retain the original snow argument slot for existing two-pack commands.
 fire = Image.open(sys.argv[2]).convert("RGBA")
-assert snow.size == (456, 608) and fire.size == (192, 128)
+assert fire.size == (192, 128)
 out = Path("public/assets")
 
 
@@ -104,6 +104,8 @@ def ocean(cold, coast, land):
 
 
 def frost(ice):
+    snow = Image.open(sys.argv[1]).convert("RGBA")
+    assert snow.size == (456, 608)
     # Wind-scoured snow with the pack's soft stipple, no tree-tile matte.
     grain = noise(5, 3) + noise(19, 2) + noise(68)
     ground = shade(2.5 + grain * 1.8, "98bfd7 b2d4e5 c6e2ed d8eef1 e4f6f4 f7fffd")
@@ -593,4 +595,9 @@ def bake(name):
 
 
 for arena in sys.argv[3:] or ["fjord", "inferno"]:
-    bake(arena)
+    if arena == "fjord":
+        from bake_undertow import bake as bake_fjord
+
+        bake_fjord()
+    else:
+        bake(arena)

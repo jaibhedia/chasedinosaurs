@@ -34,17 +34,18 @@ everyone else hunts them. Whoever is holding it when the timer hits zero wins.
   The gates in the southwest and northeast vaults lead around the slag pits.
   Lava slows you to 42% speed. Use Sky Feather to glide
   over it. A flashing **!** means a vent is about to erupt and knock you back.
-- **Frostbite Fjord:** Follow the winding west channel or take the northern
-  fork around the eastern inlet. Skate 30% faster, drift through corners,
+- **Frostbite Fjord:** Cross the fossil basin between the two glacier ridges,
+  follow the winding west channel or take the northern fork past the rune stones.
+  The two horn gates with turquoise diamonds are linked. Skate 30% faster, drift through corners,
   or cut through snowy pine stands for grip. Footprints reveal recent tracks.
   Sky Feather gives full grip at ice speed.
   Choose the arena in Solo or when creating a room. Quick Play picks one per room.
-  Terrain art: [Snowy Forest by MonkeyImage](https://monkeyimage.itch.io/snowy-forest-tileset)
-  and [Dungeon Gathering Fire Zone Expansion Free by Jose Javier (SnowHex)](https://snowhex.itch.io/dungeon-gathering-fire-zone-expansion).
-  To rebuild both terrain layers, scenery atlases and frame tables, install
-  the server dependencies and `python3 -m pip install Pillow numpy scipy`, then run
-  `python3 scripts/bake_fire_ice.py "/path/to/snow tileset.png" "/path/to/All Tiles Free Ver..png"`.
-  Keep the original packs outside the repository.
+  To rebuild the original Undertow artwork, scenery atlas and frame table, install the server
+  dependencies and `python3 -m pip install Pillow numpy scipy resvg-py`, then run
+  `python3 scripts/bake_undertow.py` from the repository root.
+  To rebuild both arenas, run `python3 scripts/bake_fire_ice.py - "/path/to/All Tiles Free Ver..png"`
+  with [Dungeon Gathering Fire Zone Expansion Free by Jose Javier (SnowHex)](https://snowhex.itch.io/dungeon-gathering-fire-zone-expansion)
+  for Inferno. Keep the original pack outside the repository.
 - **Summer Plains:** Wade through the western stream at 35% speed or take either bridge at full speed.
   Cut through the winding bamboo pass or circle the grove. Amber rifts link the
   east and west gates. Both close for two seconds after a crossing.
