@@ -28,7 +28,15 @@ import { touchInput, resetTouchInput } from '@/lib/touchInput';
 import { matchPoints } from '@/lib/scoring';
 import { rosterName } from '@/lib/playerName';
 
-const SPRITE_SCALE = 4;
+// Both styles occupy a 96-unit animation cell, including portal squash and echoes.
+const classicDinos = {
+  folder: 'characters', ext: 'png', frame: 24, idle: 4, idleFps: 8, run: 6,
+  filter: Phaser.Textures.FilterMode.NEAREST, eggTint: 0xfacc15,
+};
+const smoothDinos = {
+  folder: 'smooth', ext: 'webp', frame: 128, idle: 16, idleFps: 12, run: 12,
+  filter: Phaser.Textures.FilterMode.LINEAR, eggTint: 0xffedac,
+};
 const DINO_SHEETS = characters.flatMap(({spriteId}) => [spriteId, `${spriteId}_powered`]);
 /** At most one bot line this often, and each bot at most once per BOT_VOICE_EACH_MS. */
 const BOT_VOICE_GAP_MS = 3500;
@@ -147,6 +155,8 @@ export class GameScene extends Phaser.Scene {
   private mapWidth = 1600;
   private mapHeight = 1000;
   private mapId = 'map-1';
+  private dinoArt = classicDinos;
+  private get dinoScale() { return 96 / this.dinoArt.frame; }
   private gameMode = 'single-player';
   private serverStartTime: number | null = null;
   /** Shared room code (multiplayer) — seeds the map so all clients build the same forest. */
@@ -326,9 +336,11 @@ export class GameScene extends Phaser.Scene {
     // Prefix every load with the Vite base URL so assets resolve under any base path.
     const base = import.meta.env.BASE_URL;
     if (this.mapId === 'fjord' || this.mapId === 'inferno') {
-      this.load.image(`${this.mapId}-terrain`, `${base}assets/${this.mapId}-terrain.webp`);
-      this.load.image(`${this.mapId}-scenery`, `${base}assets/${this.mapId}-scenery.webp`);
+      const art = this.mapId === 'fjord' ? 'smooth/fjord' : 'inferno';
+      this.load.image(`${this.mapId}-terrain`, `${base}assets/${art}-terrain.webp`);
+      this.load.image(`${this.mapId}-scenery`, `${base}assets/${art}-scenery.webp`);
     }
+    if (this.mapId === 'fjord') this.load.image('fjord-shadow', `${base}assets/smooth/shadow.png`);
     if (this.mapId === 'ruins') {
       this.load.image('ruins-island', `${base}assets/whispering-ruins.webp`);
       this.load.image('ruins-overhang', `${base}assets/ruins-overhang.webp`);
@@ -340,16 +352,18 @@ export class GameScene extends Phaser.Scene {
     this.load.spritesheet(TS_ENVIRO, `${base}assets/maps/FreeEnviro_Sheet_16px.png`, {
       frameWidth: SRC_TILE, frameHeight: SRC_TILE,
     });
+    const { folder, ext, frame } = this.dinoArt;
     for (const id of DINO_SHEETS) {
-      this.load.spritesheet(`dino_${id}`, `${base}assets/characters/dino_${id}.png`, {
-        frameWidth: 24,
-        frameHeight: 24,
+      this.load.spritesheet(`dino_${id}`, `${base}assets/${folder}/dino_${id}.${ext}`, {
+        frameWidth: frame,
+        frameHeight: frame,
       });
     }
   }
 
   init(data: any) {
     this.mapId = data.mapId || 'map-1';
+    this.dinoArt = this.mapId === 'fjord' ? smoothDinos : classicDinos;
     this.mapWidth = data.mapWidth || 1600;
     this.mapHeight = data.mapHeight || 1000;
     this.gameMode = data.gameMode || 'single-player';
@@ -752,8 +766,8 @@ export class GameScene extends Phaser.Scene {
         this.spawnSparkBurst(p.x,p.y,0xffc04a,12,60,270);
         const body=this.playerSprites[p.id]?.getByName('dino') as Phaser.GameObjects.Sprite;
         if(body){
-          body.setScale(SPRITE_SCALE*0.45,SPRITE_SCALE*1.2);
-          this.tweens.add({targets:body,scaleX:SPRITE_SCALE,scaleY:SPRITE_SCALE,duration:135,ease:'Quad.Out'});
+          body.setScale(this.dinoScale*0.45,this.dinoScale*1.2);
+          this.tweens.add({targets:body,scaleX:this.dinoScale,scaleY:this.dinoScale,duration:135,ease:'Quad.Out'});
         }
         if (p.id === 'player') {
           audioManager.play('power-use');
@@ -1028,8 +1042,8 @@ export class GameScene extends Phaser.Scene {
         if (v && sp > 20) this.faceToward(p.id, v.vx / sp);
       }
       spr.setFlipX(this.facingLeft[p.id] === true);
-      // Centre the opaque head, not the transparent 24px animation cell.
-      const offset = base === 'mort' ? -6 : base === 'mira' ? -2 : 2;
+      // Only the original 24px sheets have off-centre heads.
+      const offset = this.dinoArt === smoothDinos ? 0 : base === 'mort' ? -6 : base === 'mira' ? -2 : 2;
       spr.x = spr.flipX ? -offset : offset;
 
       // Shielded dinos keep running: they used to switch to the idle animation, so a
@@ -1044,7 +1058,7 @@ export class GameScene extends Phaser.Scene {
       // The egg badge stays visible; don't turn the electric-blue form green.
       const wantTint = p.hasEgg && !powered;
       if (this.spriteTinted[p.id] !== wantTint) {
-        if (wantTint) spr.setTint(0xfacc15);
+        if (wantTint) spr.setTint(this.dinoArt.eggTint);
         else spr.clearTint();
         this.spriteTinted[p.id] = wantTint;
       }
@@ -1080,7 +1094,7 @@ export class GameScene extends Phaser.Scene {
         if (marker.scaleX !== s) marker.setScale(s);
       }
 
-      const bob = moving ? Math.sin(this.time.now * 0.012) * 1.5 : 0;
+      const bob = moving && this.dinoArt === classicDinos ? Math.sin(this.time.now * 0.012) * 1.5 : 0;
       spr.y = -12 + bob;
 
     });
@@ -1920,6 +1934,7 @@ export class GameScene extends Phaser.Scene {
   // ===================== ANIMATIONS =====================
 
   private registerAnimations() {
+    const { idle, idleFps, run } = this.dinoArt;
     for (const id of DINO_SHEETS) {
       const idleKey = `idle_${id}_anim`;
       const runKey = `run_${id}_anim`;
@@ -1927,9 +1942,8 @@ export class GameScene extends Phaser.Scene {
       if (!this.anims.exists(idleKey)) {
         this.anims.create({
           key: idleKey,
-          // DinoSprites sheet: idle frames 0..3
-          frames: this.anims.generateFrameNumbers(`dino_${id}`, { start: 0, end: 3 }),
-          frameRate: 8,
+          frames: this.anims.generateFrameNumbers(`dino_${id}`, { start: 0, end: idle - 1 }),
+          frameRate: idleFps,
           repeat: -1,
         });
       }
@@ -1937,9 +1951,8 @@ export class GameScene extends Phaser.Scene {
       if (!this.anims.exists(runKey)) {
         this.anims.create({
           key: runKey,
-          // DinoSprites sheet: run frames 4..9
-          frames: this.anims.generateFrameNumbers(`dino_${id}`, { start: 4, end: 9 }),
-          frameRate: id === 'doux_powered' ? 19 : 12,
+          frames: this.anims.generateFrameNumbers(`dino_${id}`, { start: idle, end: idle + run - 1 }),
+          frameRate: (id === 'doux_powered' ? 19 : 12) * run / 6,
           repeat: -1,
         });
       }
@@ -1950,7 +1963,7 @@ export class GameScene extends Phaser.Scene {
     for (const id of DINO_SHEETS) {
       const tex = this.textures.get(`dino_${id}`);
       if (tex) {
-        tex.setFilter(Phaser.Textures.FilterMode.NEAREST);
+        tex.setFilter(this.dinoArt.filter);
       }
     }
     // The grassland sheet (ground + props) — keep it crisp when scaled.
@@ -2105,16 +2118,18 @@ export class GameScene extends Phaser.Scene {
     const container = this.add.container(p.x, p.y);
     const sid = this.getSpriteId(p);
 
-    const shadow = this.add.ellipse(0, 22, 50, 16, 0x000000, 0.3);
+    const shadow = this.dinoArt === smoothDinos
+      ? this.add.image(0, 22, 'fjord-shadow')
+      : this.add.ellipse(0, 22, 50, 16, 0x000000, 0.3);
     container.add(shadow);
     container.add(this.add.graphics().setName('item-fx'));
     container.add(this.add.graphics().setName('native-fx'));
 
     const spr = this.add.sprite(0, -16, `dino_${sid}`, 0).setName('dino');
-    spr.setScale(SPRITE_SCALE);
+    spr.setScale(this.dinoScale);
     spr.setFlipX(this.facingLeft[p.id] === true);
     spr.play(`idle_${sid}_anim`, true);
-    if (p.hasEgg) spr.setTint(0xfacc15);
+    if (p.hasEgg) spr.setTint(this.dinoArt.eggTint);
     container.add(spr);
     container.add(this.add.graphics().setName('wake').setVisible(false));
     container.add(this.add.graphics().setName('stun'));
@@ -3662,7 +3677,7 @@ export class GameScene extends Phaser.Scene {
     const split = form === 'vita';
     for (const side of split ? [-1, 1] : [0]) {
       const echo = this.add.image(body.x, body.y - 16, spr.texture.key, spr.frame.name)
-        .setScale(SPRITE_SCALE).setFlipX(spr.flipX).setDepth(body.depth - 1)
+        .setScale(this.dinoScale).setFlipX(spr.flipX).setDepth(body.depth - 1)
         .setAlpha(split ? 0.55 : 0.32).setTint(split ? 0xe0b3ff : 0x77eaff);
       this.tweens.add({targets: echo, x: echo.x + side * 38, alpha: 0,
         duration: split ? 155 : 125, onComplete: () => echo.destroy()});

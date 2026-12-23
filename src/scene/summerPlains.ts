@@ -165,7 +165,8 @@ export class SummerPlains {
       h,
       opts.ruins ? 'ruins' : opts.fjord ? 'fjord' : opts.inferno ? 'inferno' : 'map-1',
     ).portals;
-    for (const p of this.portals) scene.add.ellipse(p.x, p.y + 21, 60, 12, 0x472d15, 0.35).setDepth(-4);
+    if (!opts.fjord)
+      for (const p of this.portals) scene.add.ellipse(p.x, p.y + 21, 60, 12, 0x472d15, 0.35).setDepth(-4);
     const arch = opts.inferno || opts.fjord;
     this.gates = this.portals.map((p) => ({
       sprite: arch
