@@ -4,7 +4,7 @@ import { landmarks, ONLINE_SIZE, pickupLanes } from './plains';
 import { Clearing } from '../../src/scene/clearing';
 import { ruinsBanks } from '../../src/scene/ruins';
 import { keepCoast, keepRuins, molten } from '../../src/scene/inferno';
-import { fjordCoast, spires } from '../../src/scene/fjord';
+import { crossings, fjordCoast, ridgeFirs, spires } from '../../src/scene/fjord';
 import { readFileSync } from 'node:fs';
 
 const { w, h } = ONLINE_SIZE;
@@ -17,6 +17,9 @@ for (const map of ['fjord', 'inferno'] as const) {
     const expected = objects
       .filter((o) => !o.id.startsWith('jamb-'))
       .map((o) => `${o.x + o.width / 2},${o.y + o.height / 2}`);
+    if (map === 'fjord') {
+      for (const [x, y] of ridgeFirs) expected.push(`${w / 2 + x},${h / 2 + y}`);
+    }
     // Each gate is one sprite spanning two solid posts with an open entrance.
     for (const gate of landmarks(w, h, map).portals) {
       expected.push(`${gate.x},${gate.y}`);
@@ -26,16 +29,19 @@ for (const map of ['fjord', 'inferno'] as const) {
       assert.equal(posts.length, 2);
       assert.ok(posts[0].x + posts[0].width <= gate.x - 42 && posts[1].x >= gate.x + 42);
     }
-    assert.deepEqual(anchors, expected.sort(), 'Rebake with scripts/bake_fire_ice.py');
+    const bake = map === 'fjord' ? 'bake_undertow' : 'bake_fire_ice';
+    assert.deepEqual(anchors, expected.sort(), `Rebake with scripts/${bake}.py`);
   });
 }
 
-for (const [map, t] of [
+for (const [map, t, detour] of [
   ['fjord', 0],
+  ['fjord', 0, true],
   ['inferno', 0],
   ['inferno', 8000],
 ] as const) {
-  test(`${map}: both portals and all pickup lanes have a dry route at ${t}ms`, () => {
+  const condition = detour ? 'without using either bridge' : `at ${t}ms`;
+  test(`${map}: both portals and all pickup lanes have a dry route ${condition}`, () => {
     const ice = map === 'fjord';
     const shelf = new Clearing(w, h, ice ? fjordCoast(w, h) : keepCoast);
     const obstacles = ruinsBanks(shelf.forest).concat(ice ? spires(w, h) : keepRuins());
@@ -44,6 +50,13 @@ for (const [map, t] of [
     const key = (x: number, y: number) => y * w + x;
     for (const [x, y] of queue) {
       if (visited.has(key(x, y))) continue;
+      if (
+        detour &&
+        crossings.some(
+          (b) => Math.abs(x - w / 2 - b.x) <= b.width / 2 && Math.abs(y - h / 2 - b.y) <= b.height / 2,
+        )
+      )
+        continue;
       if (!ice && molten(x, y + 22, t)) continue;
       if (
         obstacles.some(

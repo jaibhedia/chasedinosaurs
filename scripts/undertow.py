@@ -120,9 +120,12 @@ def fossil():
             skull += group(path(f"M0 1L1 {-rng.uniform(8,22)} 10 4Z", bone), x + 14, 132 + 2 * j)
     for _ in range(50):
         skull += line(f"M{rng.uniform(0,210)} {rng.uniform(12,94)}l{rng.uniform(3,15)} -4", cut, 1)
-    skull += path("M76 21L79 40L92 44L79 47L74 63L72 47L61 44L72 41Z", "#ffe392")
+    skull += """<radialGradient id="amber">
+        <stop stop-color="#ffda6b"/><stop offset="1" stop-color="#ffda6b" stop-opacity="0"/>
+        </radialGradient><circle cx="76" cy="44" r="32" fill="url(#amber)"/>"""
+    skull += path("M76 21L79 40L92 44L79 47L74 63L72 47L61 44L72 41Z", "#fff5bd")
     z += group(skull, 1060, 294, -11, 1.29)
-    return render(1400, 800, z, (596, 340))
+    return render(1400, 800, z, (1036, 592))
 
 
 def pine(seed):
@@ -136,7 +139,11 @@ def pine(seed):
         t = tilt * y + math.sin(y * 0.03) * 6
         for side in [-1, 1]:
             a = side * w * (1 - j * 0.10) * rng.uniform(0.86, 1.05)
-            pts = [(t + side * 16, y - 30), (t + side * 6, y - 45), (t - side * 5, y + 10)]
+            pts = [
+                (t + a * 0.11, y - 32),
+                (t + (0 if j == 8 else side * 3), y - 45),
+                (t - side * 5, y + 10),
+            ]
             for k in range(7):
                 d = k / 7
                 pts.append((t + d * a, y + rng.uniform(-7, 8) + d * 8))
@@ -156,40 +163,106 @@ def pine(seed):
                     ],
                     snow,
                 )
-            for _ in range(5):
+            for _ in range(8):
                 u = rng.uniform(0.16, 0.9)
                 z += line(
-                    f"M{t+u*a} {y-9+u*8}l{a*.08} {9+u*3}",
+                    f"M{t+u*a} {y-9+u*8}l{a*.08} {rng.uniform(6,18)+u*3}",
                     rng.choice([teal, dark, ice]),
                     rng.uniform(0.7, 1.6),
                 )
     return z + path("M-45 14L-24 3L-6 10L14 8L36 1L49 14L-8 20Z", snow)
 
 
-def bluff(seed):
-    """Overlapping basalt and glacier teeth, each rooted in one stepped collision box."""
-    rng = random.Random(seed)
-    lip = [(-82, -52)]
-    z = path("M-77 -70L68 -78L78 18L61 40L24 52L-36 47L-77 30Z", ink)
-    for x in [-59, -30, 7, 24, 56, 79]:
-        u, v = lip[-1]
-        y = rng.randint(-69, -43) - x * 0.19
-        b = rng.randint(25, 42) - abs(x) * 0.17
-        z += poly([(u, v - 5), (x, y - 5), (x - 7, b - 5), (u + 2, b + 4)], rng.choice([teal, dark, ink]))
-        z += poly([(u, v), (x, y), (u + rng.randrange(0, 9), b)], ice if rng.random() > 0.25 else teal)
-        z += poly([(u, v), (u + 9, v - 3), (u - 2, b - rng.randrange(6, 79))], cream)
-        lip.append((x, y))
-    z += poly(lip + [(66, -105), (26, -130), (-40, -126), (-73, -96)], snow)
-    z += line("M" + " ".join(f"{x} {y}" for x, y in lip), cream, 4)
-    z += path("M-80 -55L-42 -91L-57 -67L-31 -72L-16 -60L-42 -54ZM11 -58L66 -85L78 -67L53 -74Z", ice)
-    z += path("M-83 28L-36 43L19 47L68 33L39 49L-33 49Z", cream)
-    for x, y, k in [(-32, -88, 0.77), (39, -82, 0.46)]:
-        if seed == 3 and x < 0:
+def ridge(points, seed):
+    """Project a single continuous snow cap up from the collision contour.
+    Only the south-facing edges expose ice. Narrow chisel marks catch light
+    from the upper left; the rest of each face falls into deep blue shadow.
+    """
+    rng = random.Random(92 + seed)
+    z = poly(points, ink)
+    rise = [54, 42, 77, 86, 59, 68, 57][seed]
+    lid = [(x + 3, y - rise) for x, y in points]
+    for i, (x, y) in enumerate(points):
+        u, v = points[i - 1]
+        if x <= u:
             continue
-        if seed >= 3:
-            k *= 0.38 if seed != 5 else 0.52
-        z += group(pine(seed + x), x, y, 0, k)
-    return z
+        face = rng.choice([dark, "#0a354d", "#18596d"])
+        z += poly([(u - 1, v - rise), (x + 4, y - rise), (x, y - 5), (u - 1, v - 3)], face)
+        n = max(1, round((x - u) / 22))
+        for j in range(n):
+            f = j / n
+            a, b = u + f * (x - u), v + f * (y - v)
+            w = (x - u) / n
+            h = (y - v) / n
+            z += poly(
+                [
+                    (a, b - rise),
+                    (a + w + 3, b + h - rise),
+                    (a + w - 4, b + h - rng.uniform(3, 26)),
+                    (a + 1, b - 4),
+                ],
+                rng.choice([teal, ink, dark, "#367f89"]),
+            )
+            z += poly(
+                [(a, b - rise), (a + w, b + h - rise), (a, b - rng.uniform(9, 30))],
+                rng.choice([ice, teal, "#639fa3"]),
+            )
+            if rng.random() < 0.48:
+                z += poly(
+                    [(a - 2, b - rise), (a + 5, b - rise - 1), (a - 3, b - rng.uniform(6, 33))], cream
+                )
+        z += line(f"M{u} {v}L{x} {y}", cream, 1.8)
+    z += poly(lid, snow)
+    # Cut the snow into larger planes. Clip the wind streaks to the cornice.
+    z += f'<clipPath id="cap">{poly(lid,cream)}</clipPath><g clip-path="url(#cap)">'
+    for x, y in lid:
+        l = rng.randint(42, 128)
+        z += poly(
+            [(x - l, y + 5), (x + l, y - 38), (x + 13, y - 10), (x + 31, y - 8), (x - 60, y + 17)],
+            rng.choice([cream, "#b4d5cd", "#d1e3da"]),
+        )
+        for k in range(5):
+            z += line(
+                f"M{x+rng.uniform(-26,26)} {y+k*3-10}l{rng.uniform(10,57)} -8",
+                rng.choice([ice, cream]),
+                1.1,
+            )
+    z += "</g>"
+    return z + path("M" + " ".join(f"{x} {y}" for x, y in lid) + "Z", "none", cream, 3)
+
+
+def bridge(width, height):
+    """Two open approaches, beams beneath the deck and rope lashings on the sides."""
+    across = width > height
+    w, h = sorted((width, height))
+    rng = random.Random(h)
+    z = path(f"M0 0H{w}V{h}H0Z", ink)
+    for x in (7, w - 20):
+        z += path(f"M{x} 0h13v{h}h-13Z", "#734130")
+    for y in range(0, h - 1, 21):
+        k = min(19, h - y)
+        x = rng.randrange(1, 7)
+        z += path(f"M{x} {y}H{w-x}v{k}H{x}Z", rng.choice(["#765849", "#a07455", "#805340", "#976c53"]))
+        z += line(f"M{x} {y+1}H{w-x}", "#e1af7d", 2)
+        z += path(f"M{w-43} {y}l39 2v16h-25Z", "#594338")
+        for _ in range(5):
+            a = rng.randrange(10, w - 60)
+            z += line(f"M{a} {y+rng.randrange(4,17)}h{rng.randrange(6,57)}", "#794437", 1.3)
+        for a in (16, w - 16):
+            z += f'<circle cx="{a}" cy="{y+9}" r="2.8" fill="{ink}"/>'
+    for side in (-1, 1):
+        edge = line(f"M6 0V{h}", ink, 10) + line(f"M6 0V{h}", cream, 3)
+        for y in range(6, h, 62):
+            edge += path(f"M0 {y}h17v18H0Z", dark, ink, 2)
+            edge += line(f"M1 {y+1}l12 11M14 {y+1}l-12 11", "#deb374", 2)
+            if rng.random() < 0.7:
+                edge += path(f"M0 {y}l{rng.randint(14,25)} -4l-9 10l-8 5L2 {y+21}Z", snow)
+        z += group(edge, 0 if side == 1 else w, 0, 0, side, 1)
+        # Snow drifts overlap the first planks on both banks.
+        lip = [(i, rng.randint(4, 20) + 32 * (abs(i - w / 2) / (w / 2)) ** 5) for i in range(0, w + 12, 12)]
+        lip.extend([(w + 12, -1), (-2, -1)])
+        z += group(group(poly(lip, ice), 0, 5) + poly(lip, snow), 0, 0 if side == 1 else h, 0, 1, side)
+    return render(width, height, group(z, width, 0, 90) if across else z)
 
 
 def horn(side):
@@ -201,7 +274,13 @@ def horn(side):
         y = rng.uniform(9, 139)
         x = -108 + y * y / 340 + rng.uniform(1, 32 - y * 0.14)
         z += line(f"M{x} {-y}l{1+y*.04} {-rng.uniform(3,24)}", dark, rng.uniform(0.7, 2.1))
-    z += path("M-124 -31 L-50 -25 -42 8 -120 13 -132 4Z", ink)
+    # A cut-stone socket with snow caught on the bevel. Keep the opening clear.
+    z += path("M-122 -31 L-55 -25 -49 10 -111 17 -128 4Z", ink)
+    z += path("M-122 -30L-103 -20 -111 14 -126 3Z", teal)
+    z += path("M-102 -20L-57 -24 -51 7 -109 14Z", dark)
+    z += path("M-104 -18L-80 -20 -108 13ZM-72 -20L-55 -22 -62 8Z", ink)
+    z += path("M-126 -32L-114 -34 -98 -27 -76 -25 -100 -19Z", snow)
+    z += line("M-122 -30L-102 -20 -58 -23 M-111 12L-104 -15", ice, 1.6)
     for k in range(3):
         z += line(f"M-115 {-35-9*k}l56 7", ink, 6) + line(f"M-115 {-37-9*k}l56 7", cream, 1.8)
     return group(z, 0, 0, 0, side, 1)
@@ -313,7 +392,7 @@ def ship():
     )
     for j in range(7):
         z += shield(-112 + j * 37, 17 - (j - 3) ** 2, red if j % 2 else teal)
-    return render(440, 300, group(z, 220, 225), (242, 165))
+    return render(440, 300, group(z, 220, 225), (365, 249))
 
 
 def landing():
@@ -326,10 +405,17 @@ def landing():
         z += line(f"M{-w} {y-8}H{w}", cream, 3)
     z += path("M-73 0L0 -30L73 0L0 33Z", ink, cream, 4)
     z += path("M-47 0L0 -20L47 0L0 21Z", "#58cfca") + line("M-24 0L0 -11L24 0L0 11Z", cream, 4)
-    return render(300, 126, group(z, 150, 41), (200, 84))
+    return render(300, 126, group(z, 150, 41))
 
 
 def scenery(kind, seed):
+    if kind == "fir":
+        return (
+            render(
+                210, 315, group(pine(seed), 105, 285, 0, [0.72, 0.89, 0.57, 1, 0.68, 0.92, 0.8][seed % 7])
+            ),
+            285,
+        )
     if kind == "horn":
         z = group(horn(seed), 92 * seed, 0, 0, 1, 0.63)
         z += group(
@@ -347,6 +433,5 @@ def scenery(kind, seed):
         "spire": (rune, 144, 186, 148),
         "hall": (hall, 326, 280, 218),
         "gate": (lambda _: gate(), 368, 312, 270),
-        "bluff": (bluff, 214, 408, 348),
     }[kind]
     return render(w, h, group(art(seed), w / 2, anchor)), anchor

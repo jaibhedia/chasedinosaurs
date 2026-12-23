@@ -34,8 +34,8 @@ everyone else hunts them. Whoever is holding it when the timer hits zero wins.
   The gates in the southwest and northeast vaults lead around the slag pits.
   Lava slows you to 42% speed. Use Sky Feather to glide
   over it. A flashing **!** means a vent is about to erupt and knock you back.
-- **Frostbite Fjord:** Cross the fossil basin between the two glacier ridges,
-  follow the winding west channel or take the northern fork past the rune stones.
+- **Frostbite Fjord:** Follow the diagonal ice run across the fossil basin,
+  intercept from the northern pass or brake on the timber bridges over the two inlets.
   The two horn gates with turquoise diamonds are linked. Skate 30% faster, drift through corners,
   or cut through snowy pine stands for grip. Footprints reveal recent tracks.
   Sky Feather gives full grip at ice speed.

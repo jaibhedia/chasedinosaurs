@@ -327,6 +327,7 @@ export class GameScene extends Phaser.Scene {
     const base = import.meta.env.BASE_URL;
     if (this.mapId === 'fjord' || this.mapId === 'inferno') {
       this.load.image(`${this.mapId}-terrain`, `${base}assets/${this.mapId}-terrain.webp`);
+      if (this.mapId === 'fjord') this.load.image('fjord-east', `${base}assets/fjord-east.webp`);
       this.load.image(`${this.mapId}-scenery`, `${base}assets/${this.mapId}-scenery.webp`);
     }
     if (this.mapId === 'ruins') {
@@ -808,7 +809,9 @@ export class GameScene extends Phaser.Scene {
       this.cameras.main.startFollow(this.cameraTarget, true, 1, 1);
       // Gentle follow zoom (1.3 max) — clamp down on small viewports so more of the map stays visible.
       // Spectators (an admin on a big screen) get the wide view.
-      const zoomFor = () => (this.spectating ? 1 : Math.min(CAMERA_ZOOM, Math.max(1.0, this.scale.width / 1100)));
+      // Frame the full fossil and the entrances to both cutbacks on the Fjord.
+      const viewWidth = fjord ? 1340 : 1100;
+      const zoomFor = () => (this.spectating ? 1 : Math.min(CAMERA_ZOOM, Math.max(1.0, this.scale.width / viewWidth)));
       this.cameras.main.setZoom(zoomFor());
       this.scale.on('resize', () => this.cameras.main.setZoom(zoomFor()));
     }

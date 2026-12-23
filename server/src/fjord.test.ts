@@ -2,10 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ONLINE_SIZE, landmarks, pickupLanes } from './plains';
 import { Clearing } from '../../src/scene/clearing';
-import { fjordCoast, iceDistance, spires } from '../../src/scene/fjord';
+import { crossings, fjordCoast, iceDistance, spires } from '../../src/scene/fjord';
 import { caughtInIce, eruptionMs, freezeMs, planIcequake, warningMs } from '../../src/scene/icequake';
 
-test('Icequake: peers see the same fractures, confined to playable ice on both circuits', () => {
+test('Icequake: peers see the same fractures, confined to playable ice on both sides of the fjord', () => {
   const { w, h } = ONLINE_SIZE;
   const shelf = new Clearing(w, h, fjordCoast(w, h));
   const playable = (p: { x: number; y: number }) => shelf.edge(p.x, p.y).distance > 85;
@@ -19,6 +19,31 @@ test('Icequake: peers see the same fractures, confined to playable ice on both c
       for (const p of f.line) {
         assert.ok(playable(p));
         assert.ok(iceDistance(p.x - w / 2, p.y - h / 2) < 0);
+      }
+    }
+  }
+});
+
+test('Fjord: both timber crossings have grip and room for two runners from bank to bank', () => {
+  const { w, h } = ONLINE_SIZE;
+  const shelf = new Clearing(w, h, fjordCoast(w, h));
+  const obstacles = spires(w, h, shelf);
+  for (const bridge of crossings) {
+    const horizontal = bridge.width > bridge.height;
+    const span = Math.max(bridge.width, bridge.height) / 2;
+    for (let step = -span; step <= span; step += 8) {
+      for (const lane of [-36, 36]) {
+        const x = bridge.x + (horizontal ? step : lane);
+        const y = bridge.y + (horizontal ? lane : step);
+        assert.ok(iceDistance(x, y) > 0, `ice on deck at ${x},${y}`);
+        assert.ok(shelf.edge(x + w / 2, y + h / 2).distance > 34);
+        for (const o of obstacles) {
+          assert.ok(
+            Math.abs(x + w / 2 - o.x - o.width / 2) > 30 + o.width / 2 ||
+              Math.abs(y + h / 2 - o.y - o.height / 2) > 34 + o.height / 2,
+            `${o.id} blocks crossing at ${x},${y}`,
+          );
+        }
       }
     }
   }

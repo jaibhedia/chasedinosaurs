@@ -8,12 +8,19 @@ export function terrainLayers(scene: Phaser.Scene, snowy: boolean, players: () =
   const terrain = scene.add
     .image(0, 0, `${name}-terrain`)
     .setOrigin(0)
-    .setScale(snowy ? 1.5 : 3)
+    .setScale(snowy ? 1 : 3)
     .setDepth(-10);
   const texture = scene.textures.get(`${name}-scenery`);
   const scale = snowy ? 1 : 3;
   if (snowy) {
     terrain.texture.setFilter(Phaser.Textures.FilterMode.LINEAR);
+    // Native-resolution halves share a bleed strip so subpixel camera
+    // positions never reveal a seam. Both fit a 4096px texture limit.
+    const east = scene.add
+      .image(terrain.width - 8, 0, 'fjord-east')
+      .setOrigin(0)
+      .setDepth(-10);
+    east.texture.setFilter(Phaser.Textures.FilterMode.LINEAR);
     texture.setFilter(Phaser.Textures.FilterMode.LINEAR);
   }
   const pieces = (snowy ? fjord : inferno).map(([u, v, w, h, x, y, anchor], i) => {
