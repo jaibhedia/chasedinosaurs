@@ -34,7 +34,7 @@ const classicDinos = {
   filter: Phaser.Textures.FilterMode.NEAREST, eggTint: 0xfacc15,
 };
 const smoothDinos = {
-  folder: 'smooth', ext: 'webp', frame: 128, idle: 16, idleFps: 12, run: 12,
+  folder: 'smooth', ext: 'webp', frame: 96, idle: 16, idleFps: 12, run: 12,
   filter: Phaser.Textures.FilterMode.LINEAR, eggTint: 0xffedac,
 };
 const DINO_SHEETS = characters.flatMap(({spriteId}) => [spriteId, `${spriteId}_powered`]);
@@ -1048,11 +1048,9 @@ export class GameScene extends Phaser.Scene {
 
       // Shielded dinos keep running: they used to switch to the idle animation, so a
       // shielded dino slid across the map standing still, as if floating in its bubble.
-      if (moving) {
-        spr.play(`run_${sid}_anim`, true);
-      } else {
-        spr.play(`idle_${sid}_anim`, true);
-      }
+      const carrying = this.dinoArt === smoothDinos && source.hasEgg;
+      const pose = iced ? 'shiver' : !moving ? 'idle' : carrying ? 'carry' : 'run';
+      spr.play(`${pose}_${sid}_anim`, true);
 
       this.drawNativeForm(sprite, spr, powered ? base : undefined, moving && !frozen);
       // The egg badge stays visible; don't turn the electric-blue form green.
@@ -1936,25 +1934,22 @@ export class GameScene extends Phaser.Scene {
   private registerAnimations() {
     const { idle, idleFps, run } = this.dinoArt;
     for (const id of DINO_SHEETS) {
-      const idleKey = `idle_${id}_anim`;
-      const runKey = `run_${id}_anim`;
-
-      if (!this.anims.exists(idleKey)) {
+      const cycle = (pose: string, start: number, length: number, frameRate: number) => {
+        const key = `${pose}_${id}_anim`;
+        if (this.anims.exists(key)) return;
         this.anims.create({
-          key: idleKey,
-          frames: this.anims.generateFrameNumbers(`dino_${id}`, { start: 0, end: idle - 1 }),
-          frameRate: idleFps,
+          key,
+          frames: this.anims.generateFrameNumbers(`dino_${id}`, { start, end: start + length - 1 }),
+          frameRate,
           repeat: -1,
         });
-      }
-
-      if (!this.anims.exists(runKey)) {
-        this.anims.create({
-          key: runKey,
-          frames: this.anims.generateFrameNumbers(`dino_${id}`, { start: idle, end: idle + run - 1 }),
-          frameRate: (id === 'doux_powered' ? 19 : 12) * run / 6,
-          repeat: -1,
-        });
+      };
+      const runFps = (id === 'doux_powered' ? 19 : 12) * run / 6;
+      cycle('idle', 0, idle, idleFps);
+      cycle('run', idle, run, runFps);
+      if (this.dinoArt === smoothDinos) {
+        cycle('carry', idle + run, run, runFps);
+        cycle('shiver', idle + 2 * run, 2, 14);
       }
     }
   }
