@@ -61,6 +61,8 @@ export default defineConfig({
         globIgnores: ['og-image.jpg'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         navigateFallback: '/index.html',
+        // The experimental WebGL build is an independent page, outside the 2D cache.
+        navigateFallbackDenylist: [/^\/amberlight(?:\/|$)/],
         cleanupOutdatedCaches: true,
       },
     }),

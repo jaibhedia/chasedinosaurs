@@ -1,0 +1,111 @@
+import { wrap } from './match.js';
+
+export function controls(canvas, active, pause, changeView) {
+  const keys = new Set();
+  const pad = document.querySelector('#stick'),
+    thumb = pad.querySelector('i');
+  const button = document.querySelector('#sprint');
+  let joystick,
+    drag,
+    sprinting,
+    axisX = 0,
+    axisY = 0,
+    lastX,
+    lastY;
+  const input = {
+    yaw: 0.37,
+    pitch: 0,
+    first: false,
+    clear() {
+      keys.clear();
+      axisX = axisY = 0;
+      joystick = drag = sprinting = undefined;
+      thumb.style.transform = '';
+    },
+    command(dt) {
+      let turn = Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft'));
+      let forward =
+        Number(keys.has('KeyW') || keys.has('ArrowUp')) -
+        Number(keys.has('KeyS') || keys.has('ArrowDown')) -
+        axisY;
+      let right = Number(keys.has('KeyD')) - Number(keys.has('KeyA')) + axisX;
+      let boost = keys.has('ShiftLeft') || keys.has('ShiftRight') || sprinting !== undefined;
+      const pad = navigator.getGamepads?.()[0];
+      if (pad) {
+        const dead = (v) => (Math.abs(v) > 0.18 ? v : 0);
+        right += dead(pad.axes[0]);
+        forward -= dead(pad.axes[1]);
+        turn += dead(pad.axes[2]);
+        boost ||= pad.buttons[0]?.pressed;
+      }
+      input.yaw = wrap(input.yaw + turn * dt * 2.72);
+      const s = Math.sin(input.yaw),
+        c = Math.cos(input.yaw);
+      return { x: s * forward + c * right, z: -c * forward + s * right, sprint: boost };
+    },
+  };
+  function look(x, y, rate) {
+    input.yaw = wrap(input.yaw + x * rate);
+    input.pitch = Math.min(0.59, Math.max(-0.33, input.pitch + y * rate * 0.75));
+  }
+  addEventListener('keydown', (e) => {
+    if (!active() || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!e.repeat) {
+      if (e.code === 'KeyC') changeView();
+      if (e.code === 'KeyP' || e.code === 'Escape') pause();
+      if (e.code === 'KeyF') document.querySelector('#stats').toggleAttribute('hidden');
+    }
+    keys.add(e.code);
+  });
+  addEventListener('keyup', (e) => keys.delete(e.code));
+  addEventListener('blur', pause);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) pause();
+  });
+  document.addEventListener('pointerlockchange', () => {
+    if (!document.pointerLockElement) pause();
+  });
+  document.addEventListener('mousemove', (e) => {
+    if (active() && document.pointerLockElement === canvas) look(e.movementX, e.movementY, 0.0029);
+  });
+  function move(e) {
+    if (e.pointerId === joystick) {
+      const r = pad.getBoundingClientRect();
+      let x = e.clientX - r.x - r.width / 2,
+        y = e.clientY - r.y - r.height / 2;
+      const d = Math.max(36, Math.hypot(x, y));
+      axisX = x / d;
+      axisY = y / d;
+      thumb.style.transform = `translate(${axisX * 36}px,${axisY * 36}px)`;
+    } else if (e.pointerId === drag && !document.pointerLockElement) {
+      look(e.clientX - lastX, e.clientY - lastY, 0.007);
+      lastX = e.clientX;
+      lastY = e.clientY;
+    }
+  }
+  for (const el of [canvas, pad, button]) {
+    el.addEventListener('pointerdown', (e) => {
+      if (!active() || document.pointerLockElement) return;
+      el.setPointerCapture(e.pointerId);
+      if (el === pad) joystick = e.pointerId;
+      if (el === button) sprinting = e.pointerId;
+      if (el === canvas) {
+        drag = e.pointerId;
+        lastX = e.clientX;
+        lastY = e.clientY;
+      }
+      move(e);
+    });
+    el.addEventListener('pointermove', move);
+    el.addEventListener('lostpointercapture', (e) => {
+      if (e.pointerId === joystick) {
+        joystick = undefined;
+        axisX = axisY = 0;
+        thumb.style.transform = '';
+      }
+      if (e.pointerId === drag) drag = undefined;
+      if (e.pointerId === sprinting) sprinting = undefined;
+    });
+  }
+  return input;
+}
