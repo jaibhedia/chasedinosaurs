@@ -6,7 +6,9 @@ import { makeGrade } from './grade.js';
 import { controls } from './controls.js';
 import { rig } from './stride.js';
 import { arena, newRound, tick, duration, modelScale } from './match.js';
-import { bounds } from './terrain.js';
+import { gates, bridges } from './terrain.js';
+import { items } from '../server/src/plains';
+import { fieldFx } from './fieldFx.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = document.querySelector('canvas');
@@ -16,7 +18,35 @@ const coarse = matchMedia('(pointer:coarse)').matches;
 const perf = new URLSearchParams(location.search).has('stats');
 const goal = 'Keep the golden egg longer than Mort in 45 seconds. Bump him to steal it back.';
 const clock = (t) => `0:${String(Math.ceil(t)).padStart(2, '0')}`;
-const radarScale = 127 / Math.hypot(bounds.x, bounds.z);
+const radarScale = 5.18;
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+const powerLabel = document.querySelector('#power span'),
+  itemLabel = document.querySelector('#item span');
+function chart(world) {
+  const tile = document.createElement('canvas');
+  tile.width = tile.height = 288;
+  const ctx = tile.getContext('2d');
+  ctx.translate(144, 144);
+  ctx.scale(radarScale, radarScale);
+  ctx.beginPath();
+  for (const path of world.paths) {
+    ctx.moveTo(path[0].x, path[0].z);
+    for (const p of path) ctx.lineTo(p.x, p.z);
+    ctx.closePath();
+  }
+  ctx.strokeStyle = '#caf9ff';
+  ctx.lineWidth = 0.23;
+  ctx.stroke();
+  ctx.clip('evenodd');
+  ctx.fillStyle = '#91b9c5';
+  ctx.fillRect(-27, -17, 54, 34);
+  ctx.fillStyle = '#297694';
+  for (let x = -25; x < 25; x += 0.25)
+    for (let z = -16; z < 16; z += 0.25) if (world.ground({ x, z }) === 0) ctx.fillRect(x, z, 0.31, 0.31);
+  ctx.fillStyle = '#cd9556';
+  for (const b of bridges) ctx.fillRect(b.x - b.width / 2, b.z - b.depth / 2, b.width, b.depth);
+  return tile;
+}
 
 function hud(game, input, world) {
   const [d, m] = game.players;
@@ -26,6 +56,32 @@ function hud(game, input, world) {
   $('blue').classList.toggle('holder', game.owner === 0);
   $('red').classList.toggle('holder', game.owner === 1);
   energy.value = d.energy;
+  powerLabel.textContent = d.power
+    ? `Speed ${d.power.toFixed(1)}s`
+    : d.cooldown
+      ? `Ready in ${Math.ceil(d.cooldown)}s`
+      : 'Super Speed';
+  $('power').classList.toggle('spent', d.cooldown > 0);
+  $('power').classList.toggle('lit', d.power > 0);
+  const item = d.held || d.active;
+  itemLabel.textContent = item
+    ? items[item].name + (d.active ? ` ${d.remaining.toFixed(1)}s` : '')
+    : 'No item';
+  $('item').classList.toggle('spent', !d.held);
+  $('item').classList.toggle('lit', !!d.active);
+  const e = game.field.event;
+  const notice = d.freeze
+    ? 'Frozen'
+    : d.slow
+      ? 'Quick Blast · Slowed'
+      : d.warp
+        ? 'Portal crossed'
+        : e
+          ? (e.name === 'Meteor shower' ? 'Icequake' : e.name) +
+            (e.age < 0 ? ` in ${Math.ceil(-e.age / 1000)}s` : '')
+          : '';
+  $('event').hidden = !notice;
+  $('event').textContent = notice;
   $('objective').textContent = ['Grab the egg', 'You have it · Run!', 'Tag Mort to steal'][game.owner + 1];
   map.clearRect(0, 0, 288, 288);
   map.save();
@@ -37,17 +93,13 @@ function hud(game, input, world) {
     map.fillStyle = color;
     map.fill();
   };
-  map.strokeStyle = '#acd7dd88';
-  map.strokeRect(
-    -bounds.x * radarScale,
-    -bounds.z * radarScale,
-    2 * bounds.x * radarScale,
-    2 * bounds.z * radarScale,
-  );
-  for (const w of world.walls) dot(w, '#88bfc7aa', w.r * radarScale);
-  dot(game.players[game.owner] ?? game.egg, '#ffce4f', 14);
-  dot(m, '#ff7744', 9);
-  dot(d, '#77f7ff', 9);
+  map.drawImage(world.chart, -144, -144);
+  for (const gate of gates)
+    dot(gate, game.field.elapsed >= game.field.state.gateUntil ? '#94ffff' : '#536d80', 5);
+  for (const site of game.field.sites) if (site.item) dot(site, '#ff85d1', 4);
+  dot(game.players[game.owner] ?? game.egg, '#ffce4f', 10);
+  dot(m, '#ff6631', 6);
+  dot(d, '#36f8ff', 6);
   map.translate(d.x * radarScale, d.z * radarScale);
   map.rotate(input.yaw);
   map.beginPath();
@@ -69,13 +121,15 @@ async function start() {
   const camera = new T.PerspectiveCamera(56, 1, 0.03, 185),
     mirror = camera.clone();
   const fjord = makeFjord(scene, renderer),
-    world = arena(fjord);
+    arenaData = arena(fjord);
+  const world = { ...arenaData, chart: chart(arenaData) };
   const models = await Promise.all([runner(stage, false), runner(stage, true)]);
   const arms = forearms(camera);
   scene.add(camera);
   const tracks = footprints(stage, world.ground);
   const poses = models.map((model, i) => rig(model, i === 1, world.ground, tracks.stamp));
   const { egg, gem, flakes } = makeEffects(stage);
+  const updateField = fieldFx(stage, world, models);
   const rich = renderer.extensions.has('EXT_color_buffer_float');
   if (!rich) fjord.mirrorMap.texture.type = T.UnsignedByteType;
   const finish = rich ? makeGrade(renderer, canvas, scene) : (c) => renderer.render(scene, c);
@@ -111,12 +165,14 @@ async function start() {
   function draw(dt, now) {
     const [p] = game.players;
     const time = duration - game.time;
+    let gait;
     for (const [i, m] of models.entries()) {
       const actor = game.players[i],
         y = world.ground(actor);
       m.g.position.set(actor.x, y, actor.z);
       m.g.rotation.y = -actor.angle;
-      poses[i](actor, dt, time);
+      const step = poses[i](actor, dt, time);
+      if (!i) gait = step;
     }
     tracks.fade(time);
     const owner = game.players[game.owner];
@@ -139,10 +195,21 @@ async function start() {
     camera.fov += dt ? (fov - camera.fov) * (1 - Math.exp(-dt * 9)) : fov - camera.fov;
     camera.updateProjectionMatrix();
     const fp = input.first;
-    const pitch = input.pitch + (fp ? 0.125 : 0.56);
+    let pitch = input.pitch + (fp ? 0.125 : 0.56),
+      roll = 0;
     cameraGround += (height - cameraGround) * (1 - Math.exp(-dt * 18));
     if (fp) {
-      camera.position.set(p.x + s * 0.14, cameraGround + 1.91 * modelScale, p.z - c * 0.14);
+      // One dip per plant; lateral motion alternates with the leading foot.
+      const strength = reduced.matches ? 0 : gait.amount * (1 + 0.65 * gait.drive);
+      const sway = strength * Math.sin(p.phase * Math.PI * 2);
+      const impact = strength * gait.beat;
+      pitch += impact * 0.012;
+      roll = 0.014 * sway;
+      camera.position.set(
+        p.x + s * 0.14 + c * sway * 0.032,
+        cameraGround + 1.91 * modelScale - impact * 0.046,
+        p.z - c * 0.14 + s * sway * 0.032,
+      );
     } else {
       // Follow immediately. Only the short look-ahead and terrain height ease.
       const blend = 1 - Math.exp(-dt * 9);
@@ -157,14 +224,18 @@ async function start() {
         p.z + c * arm + lead.y,
       );
     }
-    camera.rotation.set(-pitch, -input.yaw, 0, 'YXZ');
+    if (!reduced.matches && p.knock) pitch += Math.sin(time * 72) * p.knock * 0.12;
+    camera.rotation.set(-pitch, -input.yaw, roll, 'YXZ');
+    updateField(game, camera);
     models[0].g.visible = !fp;
     arms.forEach((arm, i) => {
       const side = i ? 1 : -1;
       arm.visible = fp;
       arm.position.set(
         side * (game.owner === 0 ? 0.131 : Math.min(0.322, camera.aspect * 0.23)),
-        -0.259 + Math.sin(time * 2 + p.phase * 6.28 * side) * 0.011,
+        -0.259 +
+          Math.sin(time * 2) * 0.004 +
+          Math.sin(p.phase * 6.28) * side * gait.amount * (0.014 + 0.012 * gait.drive),
         -0.353,
       );
     });

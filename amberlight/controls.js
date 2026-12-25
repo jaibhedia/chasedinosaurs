@@ -5,6 +5,13 @@ export function controls(canvas, active, pause, changeView) {
   const pad = document.querySelector('#stick'),
     thumb = pad.querySelector('i');
   const button = document.querySelector('#sprint');
+  const requests = new Set();
+  const pressed = new Set();
+  for (const name of ['power', 'item']) {
+    document.getElementById(name).onclick = () => {
+      if (active()) requests.add(name);
+    };
+  }
   let joystick,
     drag,
     sprinting,
@@ -18,6 +25,8 @@ export function controls(canvas, active, pause, changeView) {
     first: false,
     clear() {
       keys.clear();
+      requests.clear();
+      pressed.clear();
       axisX = axisY = 0;
       joystick = drag = sprinting = undefined;
       thumb.style.transform = '';
@@ -37,11 +46,23 @@ export function controls(canvas, active, pause, changeView) {
         forward -= dead(pad.axes[1]);
         turn += dead(pad.axes[2]);
         boost ||= pad.buttons[0]?.pressed;
+        for (const [index, name] of ['power', 'item'].entries()) {
+          if (pad.buttons[index + 1]?.pressed) {
+            if (!pressed.has(name)) requests.add(name);
+            pressed.add(name);
+          } else pressed.delete(name);
+        }
       }
       input.yaw = wrap(input.yaw + turn * dt * 2.72);
       const s = Math.sin(input.yaw),
         c = Math.cos(input.yaw);
-      return { x: s * forward + c * right, z: -c * forward + s * right, sprint: boost };
+      return {
+        x: s * forward + c * right,
+        z: -c * forward + s * right,
+        sprint: boost,
+        power: requests.delete('power'),
+        item: requests.delete('item'),
+      };
     },
   };
   function look(x, y, rate) {
@@ -50,7 +71,10 @@ export function controls(canvas, active, pause, changeView) {
   }
   addEventListener('keydown', (e) => {
     if (!active() || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.code === 'Space') e.preventDefault();
     if (!e.repeat) {
+      if (e.code === 'Space') requests.add('power');
+      if (e.code === 'KeyE') requests.add('item');
       if (e.code === 'KeyC') changeView();
       if (e.code === 'KeyP' || e.code === 'Escape') pause();
       if (e.code === 'KeyF') document.querySelector('#stats').toggleAttribute('hidden');

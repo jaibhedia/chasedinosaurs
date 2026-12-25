@@ -25,14 +25,12 @@ import {
   flow,
   bake,
 } from './shapes.js';
-import { bounds, gates, terrain } from './terrain.js';
-import { contact, glow, canvasTex } from './effects.js';
+import { arches, bridges, firs, props, paths, terrain } from './terrain.js';
+import { glow, canvasTex } from './effects.js';
 import texUrl from './art/basin.webp';
 export function makeFjord(scene, engine) {
-  const trees = [],
-    banks = [],
-    drifts = [],
-    posts = [];
+  const field = terrain();
+  const { ground, positions, indices } = field;
   const env = group(scene),
     stage = group(scene);
   const snow = 0xf2fbf9,
@@ -44,10 +42,10 @@ export function makeFjord(scene, engine) {
     brass = 0xec9e38;
   const hemi = new T.HemisphereLight(0xc9e5ff, 0x739bb3, 1.22),
     sun = new T.DirectionalLight(0xffd198, 4.2);
-  sun.position.set(-12, 12, -19);
+  sun.position.set(-18, 18, -28.5);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1536, 1536);
-  Object.assign(sun.shadow.camera, { left: -20, right: 20, bottom: -19, top: 19, near: 0.1, far: 65 });
+  Object.assign(sun.shadow.camera, { left: -30, right: 30, bottom: -25, top: 25, near: 0.1, far: 80 });
   sun.shadow.autoUpdate = false;
   sun.shadow.needsUpdate = true;
   sun.shadow.normalBias = 0.022;
@@ -125,7 +123,7 @@ export function makeFjord(scene, engine) {
   }
   for (let j = 0; j < 40; j++) {
     let a = (j * TAU) / 40,
-      r = range(40, 64);
+      r = range(49, 69);
     peak(cos(a) * r, sin(a) * r, range(10, 24), range(8, 23));
   }
   let artSeed = 3953;
@@ -135,13 +133,11 @@ export function makeFjord(scene, engine) {
   }
   function pine(p, x, y, z, h) {
     const root = group(p, x, y, z);
-    if (Math.abs(p.position.x + x) < bounds.x && Math.abs(p.position.z + z) < bounds.z)
-      trees.push({ x: p.position.x + x, z: p.position.z + z, r: h * 0.053 });
     root.scale.setScalar(h);
     root.rotation.y = rnd() * TAU;
     rod(root, 0x412c29, [0, 0, 0], [0, 1, 0], 0.033, 0.004, 7);
     const dark = choose([0x0c3741, 0x15454a, 0x0e2f3c]);
-    const far = Math.hypot(p.position.x, p.position.z) > 20;
+    const far = h < 2.5 || Math.hypot(x, z) > 14;
     for (let i = 0; i < 7; i++) {
       let t = i / 7,
         w = (1 - t) * 0.201 + 0.027,
@@ -263,7 +259,6 @@ export function makeFjord(scene, engine) {
     }
   }
   function bank(x, z, r, h, count) {
-    if (Math.hypot(x, z) < 29) banks.push({ x, z, r: r * 1.09 });
     let g = group(env, x, 0, z);
     let a = rnd() * TAU;
     const colors = [0x2b7592, 0x34748b, 0x418aa6, 0x285e75, 0x43869b];
@@ -307,40 +302,11 @@ export function makeFjord(scene, engine) {
     let r = range(34, 39);
     bank(cos(a) * r, sin(a) * r, range(4.1, 7), range(1.3, 5.7), 0);
   }
-  for (const a of [
-    [-18, -7, 4, 2.12, 5],
-    [-15, 2, 2.5, 1.28, 4],
-    [13, -13, 4.7, 1.51, 0],
-    [19, -2, 3.6, 2.6, 6],
-    [15, 8, 3.2, 1.23, 4],
-    [-16.6, 13, 4.9, 1.71, 6],
-    [2, 19, 4, 1.5, 5],
-    [-9, -19, 3.9, 3, 3],
-    [3.9, -19, 3.9, 1.2, 5],
-  ])
-    bank(...a);
-  function drift(x, z, w, d, h, count) {
-    drifts.push({ x, z, w, d, h });
-    let g = group(env, x, 0, z);
-    for (let j = 0; j < count; j++) {
-      let t = range(-1, 1);
-      pine(g, w * t * 0.76, h * (1 - t * t) ** 2 - 0.05, d * range(-0.29, 0.29), range(1.5, 3.8));
-    }
-  }
-  for (let a of [
-    [-12, -9, 3.4, 4, 0.39, 2],
-    [9, -8, 4.5, 3, 0.38, 3],
-    [-12, 6, 3, 4, 0.41, 3],
-    [12, 4, 4, 4, 0.32, 3],
-    [-4, -14, 7, 3, 0.32, 0],
-    [8, 13, 4, 3, 0.32, 3],
-    [-10, 13, 4, 3, 0.29, 3],
-  ])
-    drift(...a);
   function hall(x, y, z, k) {
     let h = group(env, x, y, z);
     h.scale.setScalar(k);
-    h.rotation.y = -0.46;
+    h.scale.z = 0.3;
+    h.rotation.y = z > 0 ? PI : 0;
     dressHall(h);
     box(h, wood, 0, 1.25, 0, 6, 2.5, 3.4);
     for (let i = -12; i <= 12; i++) box(h, 0x964630, i * 0.24, 1.22, 1.71, 0.21, 2.33, 0.08);
@@ -365,14 +331,10 @@ export function makeFjord(scene, engine) {
     box(h, wood, 0, 1.08, 2.32, 0.12, 2.1, 0.08);
     box(h, brass, 0, 2.7, 2.25, 0.49, 0.49, 0.12).rotation.z = PI / 4;
   }
-  hall(13, 1.98, -13, 1.08);
-  hall(-12, 2, -20, 1.13);
-  hall(2, 1.8, 19, 0.86);
-  function gate(x, z, rot) {
-    for (const sign of [-1, 1])
-      posts.push({ x: x + sign * 2.42 * cos(rot), z: z - sign * 2.42 * sin(rot), r: 0.86 });
-    let g = group(env, x, 0, z);
-    g.rotation.y = rot;
+  function gate({ x, z, scale }) {
+    let g = group(env, x, 0.095, z);
+    g.scale.setScalar(scale);
+    glow(stage, x, 0.095 + scale * 5.39, z + 0.4 * scale, scale * 2.7, 0x5bfffb, 0.58);
     carvings(g);
     for (let i = 0; i < 4; i++)
       box(g, i === 3 ? blueIce : slate, 0, 0.095 + i * 0.11, 0, 7.5 - i * 0.38, 0.17, 3.6 - i * 0.52);
@@ -421,10 +383,9 @@ export function makeFjord(scene, engine) {
     jewel.scale.y = 1.53;
     box(g, snow, 0, 5.42, 0.81, 0.035, 0.77, 0.02);
   }
-  for (const [x, z, rotation] of gates) gate(x, z, rotation);
+  arches.forEach(gate);
   function rune(x, z, k, a) {
-    posts.push({ x, z, r: 0.74 * k });
-    const s = group(env, x, 0, z);
+    const s = group(env, x, ground({ x, z }) - 0.03, z);
     s.rotation.y = a;
     s.scale.setScalar(k);
     monolith(s);
@@ -438,10 +399,14 @@ export function makeFjord(scene, engine) {
       rod(i, lit(0xbaffed), [0, -0.46, 0], [0.3 * j, 0.15, 0], 0.042);
     }
   }
-  rune(-6.55, -3.91, 1.19, 0.44);
-  rune(5.98, -4.64, 0.92, -0.45);
-  rune(7.91, 2.55, 0.86, -0.24);
-  rune(-7.51, 4.53, 0.88, 0.61);
+  for (const p of props) {
+    if (p.kind === 'pine') pine(env, p.x, ground(p) - 0.05, p.z, range(2.1, 3.8));
+    if (p.kind === 'spire') rune(p.x, p.z, 0.49, Math.atan2(-p.x, -p.z));
+    if (p.kind === 'hall') {
+      hall(p.x, ground(p) - 0.045, p.z, p.width / 6);
+      glow(stage, p.x, 0.67, p.z - Math.sign(p.z) * 1.04, 1.6, 0xff8421, 0.55);
+    }
+  }
   // Batch static props by shared geometry + material, and combine the unique faces.
   function batch() {
     env.updateMatrixWorld();
@@ -472,65 +437,106 @@ export function makeFjord(scene, engine) {
     bake(bits);
     bits.children.forEach((m) => (m.castShadow = true));
   }
-  // The tide undercuts the shelves; break up the silhouette with packed snow,
-  // platy blue shards and pockets of winter sedge.
-  for (const { x, z, r: size } of banks) {
-    const w = size * 0.92,
-      d = w;
-    for (let i = 0; i < 69; i++) {
-      let a = (i * TAU) / 69,
-        r = roll(0.78, 1.03),
-        px = x + w * cos(a) * r,
-        pz = z + d * sin(a) * r;
-      if (Math.abs(px) < 4 && pz < -7) continue;
-      const l = roll(0.21, 0.68),
-        h = roll(0.1, 0.39);
-      let b = rock(env, i % 5 === 0 ? 0x183b4b : 0x4b92a6, px, 0.018, pz, l, h, l * roll(0.48, 1.1));
-      b.rotation.y = roll(0, PI);
-      if (i % 4 !== 0) rock(env, snow, px, h * 0.81, pz, l * 0.95, 0.119, l * 0.68).rotation.y = b.rotation.y;
-      else
-        for (let k = 0; k < 3; k++) {
-          const v = rock(
-            env,
-            k === 0 ? 0xb9eced : 0x6298ae,
-            px + roll(-0.17, 0.17),
-            0.045,
-            pz,
-            0.088,
-            roll(0.236, 0.562),
-            0.117,
-          );
-          v.rotation.set(roll(-0.6, 0.6), a, roll(-0.53, 0.53));
-        }
-      if (i % 6 === 0)
-        for (let k = 0; k < 11; k++) {
-          let xx = px + roll(-0.18, 0.18),
-            zz = pz + roll(-0.19, 0.19);
-          rod(
-            env,
-            k % 2 ? 0xad7640 : 0xd8ae70,
-            [xx, 0.05, zz],
-            [xx + roll(-0.123, 0.237), roll(0.36, 0.75), zz + roll(-0.13, 0.13)],
-            0.028,
-            0.003,
-            4,
-          );
-        }
+  const outline = (path) => path.map((p) => new T.Vector2(p.x, -p.z));
+  const plate = new T.Shape(outline(paths[0]));
+  for (const path of paths.slice(1, 3)) plate.holes.push(new T.Path(outline(path)));
+  const shelf = (shape, base, height, color) => {
+    const geo = new T.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false });
+    mesh(env, geo.rotateX(-PI / 2), color, 0, base, 0);
+  };
+  shelf(plate, -0.86, 0.77, 0x34748b);
+  for (const [i, path] of paths.entries()) {
+    const ridge = i >= 3;
+    if (ridge) {
+      const shape = new T.Shape(outline(path));
+      shelf(shape, -0.45, 1.51, 0x34748b);
+      shelf(shape, 1.06, 0.16, snow);
     }
-  }
-  // Low ice rim marks the edge of the playable basin between the shelves.
-  for (const axis of [0, 1])
-    for (const side of [-1, 1]) {
-      const rim = group(env);
-      rim.rotation.y = (axis * PI) / 2;
-      const limit = axis ? bounds.x : bounds.z;
-      const span = axis ? bounds.z : bounds.x;
-      for (let i = -span; i <= span; i += 0.6) {
-        const h = roll(0.35, 0.92);
-        rock(rim, blueIce, i, 0.06, side * (limit + 0.39), 0.64, h, 0.51);
-        rock(rim, snow, i, h + 0.014, side * (limit + 0.39), 0.53, 0.123, 0.465);
+    for (let j = 0; j < path.length; j++) {
+      const a = path[j],
+        b = path[(j + 1) % path.length];
+      const count = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.37);
+      for (let k = 0; k < count; k++) {
+        const x = a.x + ((b.x - a.x) * k) / count,
+          z = a.z + ((b.z - a.z) * k) / count;
+        if (
+          !ridge &&
+          bridges.some((b) => Math.abs(x - b.x) < b.width / 2 + 0.1 && Math.abs(z - b.z) < b.depth / 2 + 0.1)
+        )
+          continue;
+        const top = ridge ? roll(0.97, 1.24) : roll(0.04, 0.19);
+        const radius = roll(0.16, 0.28);
+        rock(
+          env,
+          choose([blueIce, 0x418aa6, 0x43869b]),
+          x,
+          top / 2 - 0.21,
+          z,
+          radius,
+          top / 2 + 0.37,
+          radius,
+        );
+        rock(env, snow, x, top + 0.04, z, radius * 1.09, 0.13, radius);
+        if (ridge && k === 0) rod(env, 0x97e8fa, [x, top - 0.51, z], [x, top, z], 0.008, 0.08, 5);
       }
     }
+  }
+  for (const p of firs) pine(env, p.x, 1.16, p.z, roll(1.65, 3.15));
+  for (const b of bridges) {
+    const deck = group(env, b.x, 0, b.z);
+    const span = max(b.width, b.depth),
+      width = min(b.width, b.depth);
+    if (b.width > b.depth) deck.rotation.y = PI / 2;
+    const count = Math.ceil(span / 0.23);
+    for (let i = 0; i < count; i++)
+      box(
+        deck,
+        i % 3 ? wood : 0x964630,
+        0,
+        0.14,
+        span * ((i + 0.5) / count - 0.5),
+        width,
+        0.14,
+        span / count - 0.007,
+      );
+    for (const sign of [-1, 1]) {
+      box(deck, night, sign * (width / 2 - 0.06), 0, 0, 0.14, 0.27, span);
+      for (let j = -1; j <= 1; j++) {
+        const x = sign * (width / 2 + 0.05),
+          z = j * span * 0.46;
+        rod(deck, wood, [x, -0.8, z], [x, 0.54, z], 0.095, 0.082, 7);
+        rock(deck, snow, x, 0.54, z, 0.106, 0.07, 0.106);
+        rod(deck, brass, [x, 0.34, z], [x, 0.4, z], 0.098);
+      }
+    }
+  }
+  // Longboats moored beyond the eastern shore.
+  for (const [x, z, rot] of [
+    [24.7, 3.2, -0.43],
+    [26.7, -1.7, 0.25],
+  ]) {
+    const ship = group(env, x, -0.51, z);
+    ship.rotation.y = rot;
+    flow(
+      ship,
+      wood,
+      [
+        [0, 1.3, -3, 0.05],
+        [0, 0.32, -2.4, 0.35],
+        [0, 0.08, 0, 0.84],
+        [0, 0.32, 2.4, 0.35],
+        [0, 1.3, 3, 0.05],
+      ],
+      10,
+      5,
+      0.72,
+    );
+    rod(ship, wood, [0, 0, 0], [0, 4.6, 0], 0.1, 0.06);
+    rod(ship, wood, [0, 4.2, -1.82], [0, 4.2, 1.82], 0.054);
+    for (let i = -4; i <= 4; i++) box(ship, i % 2 ? red : 0xf1d5a3, 0, 2.95, i * 0.36, 0.07, 2.45, 0.36);
+    for (let i = -3; i <= 3; i++)
+      rod(ship, i % 2 ? red : brass, [-0.52, 0.47, i * 0.5], [-0.63, 0.47, i * 0.5], 0.23, 0.23, 10);
+  }
   for (let [id, m] of matCache) {
     if (!m.isMeshStandardMaterial) continue;
     const type =
@@ -587,7 +593,6 @@ export function makeFjord(scene, engine) {
         );
     };
   }
-  const { positions, indices, ground } = terrain(drifts);
   const surface = new T.BufferGeometry();
   surface.setAttribute('position', new T.BufferAttribute(positions, 3));
   surface.setIndex(new T.BufferAttribute(indices, 1));
@@ -636,6 +641,7 @@ export function makeFjord(scene, engine) {
   const mirrorProjection = new T.Matrix4();
   const ice = new T.MeshPhongMaterial({ color: 0xa4dbef, shininess: 95, specular: 0x315361 });
   const ready = new T.TextureLoader().loadAsync(texUrl).then((sheet) => {
+    sheet.wrapS = sheet.wrapT = T.MirroredRepeatWrapping;
     sheet.anisotropy = min(8, engine.capabilities.getMaxAnisotropy());
     sheet.colorSpace = T.SRGBColorSpace;
     ice.map = sheet;
@@ -675,38 +681,22 @@ export function makeFjord(scene, engine) {
     #include <opaque_fragment>`,
       );
   };
-  const floor = mesh(scene, new T.PlaneGeometry(33, 33), ice);
+  const sheetGeo = new T.ShapeGeometry(plate);
+  const uv = sheetGeo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5 + uv.getX(i) / 28, 0.5 + uv.getY(i) / 28);
+  const floor = mesh(scene, sheetGeo, ice);
   floor.rotation.x = -PI / 2;
   floor.castShadow = false;
-  const base = mesh(scene, new T.PlaneGeometry(110, 110), powder, 0, -0.055, 0);
+  const base = mesh(
+    scene,
+    new T.PlaneGeometry(140, 140),
+    new T.MeshPhongMaterial({ color: 0x164966, shininess: 63, specular: 0x4e889e }),
+    0,
+    -0.51,
+    0,
+  );
   base.rotation.x = -PI / 2;
   base.castShadow = false;
-  for (let [x, z] of [
-    [-6.55, -3.91],
-    [5.98, -4.64],
-    [7.91, 2.55],
-    [-7.51, 4.53],
-  ])
-    contact(stage, 4.8, 4, x, z, 0.48);
-  // Small light sources in the scene carry the turquoise/gold palette.
-  for (const [x, z, h, a] of [
-    [-6.55, -3.91, 1.19, 0.44],
-    [5.98, -4.64, 0.92, -0.45],
-    [7.91, 2.55, 0.86, -0.24],
-    [-7.51, 4.53, 0.88, 0.61],
-  ]) {
-    glow(stage, x + sin(a) * 0.75 * h, 1.62 * h, z + cos(a) * 0.75 * h, 1.44 * h, 0x37fff2, 0.32);
-  }
-  glow(stage, -2.4, 5.4, -9.19, 2.6, 0x5bfffb, 0.58);
-  for (let [x, y, z, k] of [
-    [13, 1.98, -13, 1.08],
-    [-12, 2, -20, 1.13],
-  ]) {
-    for (let s of [-1, 0, 1]) {
-      let a = s * 1.91 * k;
-      glow(stage, x + 0.89 * a - 1.15, y + 1.14 * k, z + 0.44 * a + 2.55 * k, 3.49 * k, 0xff8421, 0.56);
-    }
-  }
   const haze = canvasTex((ctx) => {
     for (let i = 0; i < 464; i++) {
       const x = roll(16, 112),
@@ -741,10 +731,7 @@ export function makeFjord(scene, engine) {
     );
 
   return {
-    trees,
-    banks,
-    ground,
-    posts,
+    ...field,
     floor,
     base,
     snowfield,

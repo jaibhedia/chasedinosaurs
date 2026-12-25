@@ -20,6 +20,7 @@
         <div id="red"><strong id="botScore">0.0</strong> Mort</div>
       </div>
       <div id="objective">Grab the egg</div>
+      <div id="event" hidden></div>
       <canvas id="map" width="288" height="288" aria-label="Arena radar"></canvas>
       <div id="stamina"><span>Sprint</span><meter id="energy" min="0" max="1" value="1"></meter></div>
       <div id="tools">
@@ -28,6 +29,10 @@
       </div>
       <div id="stick"><i></i></div>
       <button id="sprint">Sprint</button>
+      <div id="abilities">
+        <button id="power"><kbd>Space</kbd><span>Super Speed</span></button>
+        <button id="item"><kbd>E</kbd><span>No item</span></button>
+      </div>
       <div id="stats" hidden></div>
     </div>
     <section id="panel">
@@ -39,8 +44,12 @@
         <button id="play">Start chase</button>
         <button id="restart" hidden>Restart</button>
       </div>
-      <p class="keys">WASD to move · Mouse or ← → to look<br />Shift to sprint · C for camera · P to pause</p>
-      <p class="touch">Left thumb to move · Swipe to look<br />Hold Sprint to accelerate</p>
+      <p class="keys">
+        WASD move · Mouse or ← → look · C camera<br />Shift sprint · Space Super Speed · E item · P pause
+      </p>
+      <p class="touch">
+        Left thumb to move · Swipe to look<br />Hold Sprint · Tap Super Speed or a collected item
+      </p>
     </section>
     <script type="module" src="./main.js"></script>
   </body>

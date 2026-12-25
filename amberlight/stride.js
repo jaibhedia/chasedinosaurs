@@ -13,9 +13,10 @@ function bindLeg(side, mort) {
   return [hip, knee, hock, heel];
 }
 /** @returns {[number[],number[],number[],number[],number]} */
-function legPose(swing, amount, bob, z, rise) {
+function legPose(swing, amount, bob, z, rise, mort, effort) {
   const lift = Math.sin(Math.PI * swing);
-  const heel = [0.1 + rise + amount * (0.36 * lift * lift + 0.07 * lift), z];
+  const recovery = mort ? 0.25 + 0.08 * effort : 0.36 + 0.12 * effort;
+  const heel = [0.1 + rise + amount * (recovery * lift * lift + 0.07 * lift), z];
   // Fold the ankle as the foot trails back so the knee stays under the hip.
   const hock = [heel[0] + 0.426 - 0.09 * amount * lift, 0.25 + 0.71 * heel[1] + 0.13 * amount * lift];
   const pelvis = [hip[0] + bob, hip[1]];
@@ -187,25 +188,33 @@ export function rig(model, mort, ground, stamp) {
     }
     const running = player.driving || !player.ice;
     amount += ((running ? Math.min(1, player.speed / 1.6) : 0) - amount) * (1 - Math.exp(-dt * 28));
-    const t = player.phase;
+    const t = player.phase,
+      drive = player.effort * amount;
     const stride = player.stride / modelScale;
-    const stance = Math.min(0.44, 1.35 / stride);
+    const stance = Math.min(mort ? 0.48 : 0.42, ((mort ? 1.58 : 1.28) + 0.2 * drive) / stride);
+    const beat = Math.cos((t - stance / 2) * tau * 2);
+    // Mort sinks into a heavy plant and rocks shoulder to shoulder. Doux
+    // folds the heels higher, lowers the head and tucks the arms at speed.
     const bob =
-      -Math.cos((t - stance / 2) * tau * 2) * 0.075 * amount + 0.018 * Math.sin(time * 3) * (1 - amount);
+      (mort ? -0.115 * beat - 0.029 * Math.cos((t - stance / 2) * tau * 4) : -0.061 * beat) * amount -
+      0.078 * drive +
+      0.018 * Math.sin(time * (mort ? 2.2 : 3)) * (1 - amount);
     const c = Math.cos(player.angle),
       s = Math.sin(player.angle);
     const sample = (x, z) => ground({ x: player.x + c * x - s * z, z: player.z + s * x + c * z });
     const incline = Math.atan2(sample(0, -0.35) - sample(0, 0.35), 0.7);
     shade.rotation.set(-Math.PI / 2 + incline, 0, Math.atan2(sample(0.3, 0) - sample(-0.3, 0), 0.6), 'ZXY');
-    const lean = player.turn * amount * 0.018;
-    bones[0].matrix.makeRotationZ(-lean).setPosition(-Math.sin(lean) * hip[0], bob, 0);
+    const lean = player.turn * amount * 0.018 + Math.sin(t * tau) * amount * (mort ? 0.074 : 0.017);
+    const pitch = (mort ? -0.065 : -0.128) * drive + (mort ? 0.038 : 0.013) * beat * amount;
+    const torso = bones[0].matrix.makeRotationFromEuler(new T.Euler(pitch, 0, -lean, 'ZXY'));
+    torso.setPosition(-Math.sin(lean) * hip[0], bob, -Math.sin(pitch) * hip[0]);
     for (let i = 0; i < 2; i++) {
       const base = 1 + 4 * i,
         phase = (t + i * 0.5) % 1;
       const swing = Math.max(0, (phase - stance) / (1 - stance));
       const reach = (stride * stance) / 2;
       const sweep = swing
-        ? reach * Math.cos(Math.PI * swing) + 0.28 * Math.sin(tau * swing)
+        ? reach * Math.cos(Math.PI * swing) + ((mort ? 0.17 : 0.28) + 0.14 * drive) * Math.sin(tau * swing)
         : stride * phase - reach;
       const side = i ? -0.326 : 0.348;
       let z = 0.105 + amount * sweep,
@@ -231,7 +240,7 @@ export function rig(model, mort, ground, stamp) {
       const rise =
         (sample((side + lateral) * modelScale, (z - 0.17) * modelScale) - g.position.y) / modelScale;
       const rest = binds[i],
-        to = legPose(swing, amount, bob, z, rise);
+        to = legPose(swing, amount, bob, z, rise, mort, drive);
       soles[i].position.set(side + lateral, rise + 0.02, z - 0.17);
       soles[i].material.opacity = 0.92 * (1 - amount * Math.sin(swing * Math.PI));
       soles[i].rotation.copy(shade.rotation);
@@ -246,7 +255,9 @@ export function rig(model, mort, ground, stamp) {
         to[3][0] - y * rest[3][0] + sin * rest[3][1],
         to[3][1] - sin * rest[3][0] - y * rest[3][1],
       );
-      const arm = bones[9 + i].matrix.makeRotationX(-0.37 * amount * Math.cos(phase * tau));
+      const arm = bones[9 + i].matrix.makeRotationX(
+        -(mort ? 0.2 : 0.36) * amount * Math.cos(phase * tau - 0.3) - drive * (mort ? 0.16 : 0.48),
+      );
       arm.setPosition(
         0,
         1.4 + bob - 1.4 * arm.elements[5] - 0.85 * arm.elements[6],
@@ -255,11 +266,14 @@ export function rig(model, mort, ground, stamp) {
     }
     for (let j = 1; j <= 3; j++) {
       const bend =
-        ((Math.sin(t * tau - 0.58 * j) * 0.12 * amount + Math.sin(time * 1.9) * 0.029 + player.turn * 0.041) *
+        ((Math.sin(t * tau - 0.58 * j) * (mort ? 0.085 : 0.145) * amount * (1 - 0.53 * drive) +
+          Math.sin(time * 1.9) * 0.029 +
+          player.turn * 0.041) *
           j) /
         3;
       bones[10 + j].matrix.makeRotationY(bend).setPosition(-0.58 * Math.sin(bend), bob * (1 - j / 3), 0);
     }
     bones.forEach((b) => (b.matrixWorldNeedsUpdate = true));
+    return { amount, beat, drive };
   };
 }

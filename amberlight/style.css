@@ -156,6 +156,65 @@ time {
   font-size: 14px;
   border-radius: 5px;
 }
+#event {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: calc(max(15px, env(safe-area-inset-top)) + 87px);
+  padding: 4px 10px;
+  border-radius: 5px;
+  background: #432919ef;
+  color: #ffdc8c;
+  font-size: 13px;
+  white-space: nowrap;
+}
+#abilities {
+  position: absolute;
+  right: max(20px, env(safe-area-inset-right));
+  bottom: max(24px, env(safe-area-inset-bottom));
+  display: flex;
+  gap: 8px;
+}
+#abilities button {
+  border: 1px solid #d6a255;
+  background: linear-gradient(#56351f, #2a1b17);
+  box-shadow:
+    inset 0 0 0 3px #281913,
+    0 3px 7px #07182077;
+  font-size: 13px;
+  padding: 8px 12px;
+  font-variant-numeric: tabular-nums;
+}
+#abilities .spent {
+  background: #092733e8;
+  border-color: #88bfc7;
+}
+#abilities .lit {
+  color: #9bffff;
+  border-color: #9bffff;
+}
+kbd {
+  color: #ffdc8c;
+  margin-right: 8px;
+}
+@media (pointer: coarse), (max-width: 760px) {
+  #abilities {
+    flex-direction: column;
+    right: 4vw;
+    bottom: calc(7vh + 92px);
+    gap: 5px;
+  }
+  #abilities button {
+    max-width: 122px;
+    font-size: 12px;
+    min-height: 40px;
+  }
+}
+@media (pointer: coarse) {
+  kbd {
+    display: none;
+  }
+}
 #tools {
   position: absolute;
   top: 16px;
@@ -286,5 +345,20 @@ meter::-webkit-meter-optimum-value {
   #objective {
     top: 57px;
     font-size: 12px;
+  }
+  #event {
+    top: 87px;
+  }
+}
+@media (max-height: 450px) and (pointer: coarse) {
+  #abilities {
+    bottom: 7vh;
+    right: calc(max(6vw, env(safe-area-inset-right)) + 92px);
+  }
+  #stamina {
+    bottom: 4px;
+  }
+  meter {
+    width: 26vw;
   }
 }

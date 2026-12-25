@@ -1,17 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { arena, duration, newRound, pixelsPerUnit, radius, tick } from './match.js';
-import { terrain } from './terrain.js';
+import { terrain, bridges, gates, local, pixels } from './terrain.js';
+import { pickupLanes, ONLINE_SIZE } from '../server/src/plains';
 import { contact } from './contact.js';
 
 const dt = 1 / 90;
 const idle = { x: 0, z: 0 };
 const ice = { banks: [], trees: [], posts: [], ground: () => 0 };
-const { ground } = terrain([]);
+const field = terrain();
+const { ground } = field;
 
 test('a direct run wins the pickup, Mort pursues, scores and stops at the buzzer', () => {
-  const game = newRound();
-  const world = arena({ ...ice, ground });
+  const game = newRound(12);
+  const world = arena(field);
   const forward = { x: Math.sin(0.37), z: -Math.cos(0.37) };
   for (let i = 0; i < 150; i++) tick(game, world, forward, dt);
   assert.equal(game.owner, 0);
@@ -19,10 +21,10 @@ test('a direct run wins the pickup, Mort pursues, scores and stops at the buzzer
   assert.equal(game.time, 0);
   const [doux, mort] = game.players;
   assert.ok(doux.score > 1 && mort.score > 1);
-  assert.ok(Math.abs(doux.score + mort.score - (duration - 1.48)) < 0.1);
+  assert.ok(Math.abs(doux.score + mort.score - (duration - 1.16)) < 0.1);
   const finished = structuredClone(game);
   tick(game, world, forward, dt);
-  assert.deepEqual(game, finished);
+  assert.deepEqual(structuredClone(game), finished);
 });
 
 test('a blocked line of sight routes around a pillar and sprint cannot tunnel through it', () => {
@@ -75,7 +77,7 @@ test('sprint taps cannot stack speed on ice', () => {
     world = arena(ice);
   for (let i = 0; i < 100; i++) {
     tick(game, world, { x: 1, z: 0, sprint: i % 2 === 0 }, dt);
-    assert.ok(game.players[0].speed * pixelsPerUnit <= 504 * 1.3 * 1.6 + 0.01);
+    assert.ok(game.players[0].speed * pixelsPerUnit <= 504 * 1.3 * 1.32 + 0.01);
   }
 });
 
@@ -101,7 +103,7 @@ test('a sprint stops nose to nose, even while the egg is protected', () => {
     world = arena(ice);
   const [doux, mort] = game.players;
   Object.assign(doux, { x: 0, z: 3, angle: 0 });
-  Object.assign(mort, { x: 0, z: 0, angle: Math.PI });
+  Object.assign(mort, { x: 0, z: 0, angle: Math.PI, cooldown: 7 });
   Object.assign(game, { think: 10, owner: 1, lock: 2 });
   const rush = { x: 0, z: -1, sprint: true };
   for (let i = 0; i < 90; i++) {
@@ -144,4 +146,134 @@ test('a pivot alongside another runner leaves room to slide without a tail launc
     assert.ok(Math.max(doux.speed, mort.speed) < 9);
   }
   assert.ok(doux.z < 4.5);
+});
+
+test('the full Fjord connects both grippy bridge lanes, gates and all pickup sites', () => {
+  const world = arena(field);
+  for (const b of bridges) {
+    const horizontal = b.width > b.depth,
+      half = Math.max(b.width, b.depth) / 2;
+    for (const lane of [-0.34, 0.34]) {
+      for (let t = -half + 0.01; t < half; t += 0.1) {
+        const p = { x: b.x + (horizontal ? t : lane), z: b.z + (horizontal ? lane : t) };
+        assert.ok(ground(p) > 0);
+        assert.ok(field.edge(p.x, p.z).distance > radius);
+        assert.ok(field.walls.every((w) => Math.hypot(w.x - p.x, w.z - p.z) > w.r + radius));
+      }
+    }
+  }
+  for (const goal of [...bridges, ...gates, ...pickupLanes(ONLINE_SIZE.w, ONLINE_SIZE.h).flat().map(local)]) {
+    let from = { x: 0, z: 0 };
+    for (let i = 0; i < 40 && from !== goal; i++) {
+      const via = world.path(from, goal);
+      assert.equal(world.clearance(from, via, radius - 0.01), 1);
+      from = via;
+    }
+    assert.equal(from, goal);
+  }
+});
+
+test('crossing a portal does not add a huge stride or bounce back on cooldown expiry', () => {
+  const game = newRound(12),
+    world = arena(field),
+    [p] = game.players;
+  Object.assign(p, gates[0]);
+  game.think = 10;
+  for (let i = 0; i < 230; i++) tick(game, world, idle, dt);
+  assert.equal(p.x, gates[1].x);
+  assert.equal(p.z, gates[1].z);
+  assert.equal(p.phase, 0);
+});
+
+test('Super Speed lengthens the stride, respects cooldown and works without stamina', () => {
+  const game = newRound(12),
+    world = arena(ice),
+    [p] = game.players;
+  p.energy = 0;
+  p.tired = true;
+  for (let i = 0; i < 60; i++) tick(game, world, { x: 1, z: 0, power: true }, dt);
+  assert.ok(p.speed > 9.8 && p.speed / p.stride < 2.9);
+  for (let i = 0; i < 100; i++) tick(game, world, { x: 1, z: 0, power: true }, dt);
+  assert.equal(p.power, 0);
+  assert.ok(p.cooldown > 7 && p.cooldown < 7.5);
+});
+
+test('Mort’s forward blast knocks back and slows; shell blocks the effect', () => {
+  const world = arena(ice);
+  for (const protectedRunner of [false, true]) {
+    const game = newRound(12),
+      [d, m] = game.players;
+    game.owner = 1;
+    Object.assign(d, { x: 0, z: 2.4, angle: 0 });
+    Object.assign(m, { x: 0, z: 0, angle: Math.PI });
+    if (protectedRunner) game.field.state.bags[0] = { held: 'shell', until: 0 };
+    tick(game, world, { ...idle, item: true }, dt);
+    assert.equal(m.cooldown, 7.5);
+    assert.equal(d.slow > 0, !protectedRunner);
+    assert.equal(d.vz > 0, !protectedRunner);
+  }
+});
+
+test('feather grips ice, pepper boosts without draining sprint, and hourglass triples recharge', () => {
+  const world = arena(ice);
+  const choices = /** @type {const} */ (['feather', 'pepper', 'hourglass']);
+  for (const item of choices) {
+    const game = newRound(12),
+      [p] = game.players;
+    game.field.state.bags[0] = { held: item, until: 0 };
+    p.cooldown = 9;
+    for (let i = 0; i < 45; i++)
+      tick(game, world, { x: 1, z: 0, sprint: item === 'pepper', item: i === 0 }, dt);
+    assert.equal(p.active, item);
+    assert.ok(Math.abs(p.cooldown - (item === 'hourglass' ? 7.5 : 8.5)) < 1e-6);
+    assert.equal(p.energy, 1);
+    assert.ok(Math.abs(p.speed * pixelsPerUnit - 504 * 1.3 * (item === 'pepper' ? 1.35 : 1)) < 7);
+    const start = p.x;
+    for (let i = 0; i < 24; i++) tick(game, world, idle, dt);
+    assert.equal(p.x - start < 0.2, item === 'feather');
+  }
+});
+
+test('magnet can steal across a short gap but cannot bypass egg protection', () => {
+  const game = newRound(12),
+    world = arena(ice),
+    [d, m] = game.players;
+  Object.assign(game, { think: 10, owner: 1, separated: true, lock: 0.1 });
+  Object.assign(d, { x: 0, z: 1.64, angle: 0 });
+  Object.assign(m, { x: 0, z: 0, angle: Math.PI / 2 });
+  game.field.state.bags[0] = { held: 'magnet', until: 0 };
+  tick(game, world, { ...idle, item: true }, dt);
+  assert.ok(contact(d, m).gap > 0);
+  assert.equal(game.owner, 1);
+  for (let i = 0; i < 10; i++) tick(game, world, idle, dt);
+  assert.equal(game.owner, 0);
+});
+
+test('collect and use a dash once, stopping at ten tiles or the first obstacle', () => {
+  for (const blocked of [false, true]) {
+    const game = newRound(12),
+      [p] = game.players;
+    Object.assign(p, { x: 0, z: 5, angle: 0 });
+    game.field.points[0] = { ...pixels(p), spawns: [{ start: 0, end: 1500, item: 'dash' }] };
+    const world = arena({ ...ice, posts: blocked ? [{ x: 0, z: 3, r: 0.4 }] : [] });
+    tick(game, world, idle, dt);
+    assert.equal(p.held, 'dash');
+    for (let i = 0; i < 45; i++) tick(game, world, { ...idle, item: i === 0 }, dt);
+    assert.equal(p.held, '');
+    assert.ok(Math.abs(p.z - (blocked ? 3.4 + radius : 5 - 320 / pixelsPerUnit)) < 1e-6);
+  }
+});
+
+test('Icequake warns, freezes only on the eruption and thaws', () => {
+  const game = newRound(12),
+    world = arena(ice),
+    [p] = game.players;
+  game.field.schedule = [{ name: 'Meteor shower', start: 0 }];
+  game.field.faults = [{ at: 1500, line: [pixels(p)] }];
+  for (let i = 0; i < 130; i++) tick(game, world, idle, dt);
+  assert.equal(p.freeze, 0);
+  for (let i = 0; i < 10; i++) tick(game, world, idle, dt);
+  assert.ok(p.freeze > 0);
+  for (let i = 0; i < 70; i++) tick(game, world, idle, dt);
+  assert.equal(p.freeze, 0);
 });
