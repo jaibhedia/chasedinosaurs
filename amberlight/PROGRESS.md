@@ -6,8 +6,10 @@
 
 **Built:** A solo Doux–Mort round with egg transfers, scoring, sprint, ice drift, collision, radar and replay. The approved stills are now an interactive Three.js scene. `main.js` ties the cameras and HUD to `match.js`; `fjord.js` builds the arena; `dinosaurs.js` and `stride.js` handle the cast and motion.
 
-**Verified:** `npm run check:3d` (JS check and three simulation tests), `npm run typecheck` and `npm run build:3d` passed. Chrome smoke tests covered pickup, sprint, camera switching, pause/restart and emulated touch. Local preview: ~1.14 MB compressed, 60 FPS at 1280×720 on Apple M1 Chrome (5.2-second sample, 18.6 ms p95 frame interval). This is a desktop baseline only.
+**Movement pass:** Smaller runners, a wider basin and a higher chase view. Doux uses the 2D speed and response curves; `terrain.js` supplies both visible snow and traction. Strides follow actual travel, with planted feet, contact shadows and fading prints.
 
-**Next:** Playtest turning, pursuit and foot contact in both views. Check touch usability and sustained frame times on real phones before expanding scope.
+**Verified:** `npm run check:3d` (JS check and six simulation tests) and `npm run build:3d` passed. Chrome smoke tests covered pickup, sprint, camera switching, pause/restart and emulated touch. Desktop baseline: ~1.14 MB compressed, 60 FPS at 1280×720 on Apple M1 Chrome (5.2-second sample).
+
+**Next:** Get player feedback on snow reversals, ice turns and chase spacing against the original 2D game. Check sustained performance on real phones before expanding scope.
 
 **For the next agent:** After each meaningful change, refresh the status, checks and next step here. Keep it short, distinguish measured results from targets, and flag blockers. Update the overview if the direction changes.

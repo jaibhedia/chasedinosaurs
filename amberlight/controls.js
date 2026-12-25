@@ -73,10 +73,13 @@ export function controls(canvas, active, pause, changeView) {
       const r = pad.getBoundingClientRect();
       let x = e.clientX - r.x - r.width / 2,
         y = e.clientY - r.y - r.height / 2;
-      const d = Math.max(36, Math.hypot(x, y));
-      axisX = x / d;
-      axisY = y / d;
-      thumb.style.transform = `translate(${axisX * 36}px,${axisY * 36}px)`;
+      const d = Math.hypot(x, y),
+        m = d / 36;
+      const throttle = m <= 0.15 ? 0 : 0.35 + 0.65 * Math.min(1, (m - 0.15) / 0.45);
+      axisX = (x * throttle) / (d || 1);
+      axisY = (y * throttle) / (d || 1);
+      const reach = Math.min(1, 36 / (d || 1));
+      thumb.style.transform = `translate(${x * reach}px,${y * reach}px)`;
     } else if (e.pointerId === drag && !document.pointerLockElement) {
       look(e.clientX - lastX, e.clientY - lastY, 0.007);
       lastX = e.clientX;

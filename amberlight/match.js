@@ -1,33 +1,18 @@
-// Ground-plane coordinates match the art, +Y up and north along -Z.
-export const radius = 0.56,
-  limit = 13.5,
-  duration = 45;
-const speed = 5.75,
-  stride = 3.25;
+import { bounds } from './terrain.js';
+
+// Match the 2D Fjord's 64px body, 504px/s Doux and 1280px reference view.
+// The tail isn't part of the tag hitbox.
+export const pixelsPerUnit = 104;
+export const radius = 32 / pixelsPerUnit;
+export const modelScale = 0.46;
+export const duration = 45;
+const speed = (4.2 * 120) / pixelsPerUnit;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 export const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
-export function arena({ banks, trees, posts, drifts }) {
+export function arena({ banks, trees, posts, ground }) {
   const walls = [...banks, ...trees, ...posts];
-  function ground({ x, z }) {
-    let height = 0;
-    for (const d of drifts) {
-      const q = 1 - ((x - d.x) / d.w) ** 2 - ((z - d.z) / d.d) ** 2;
-      if (q > 0) height = Math.max(height, (d.h + 0.28) * Math.sqrt(q) - 0.28);
-    }
-    for (const [gx, gz, a] of [
-      [-2.5, -10.05, 0.13],
-      [-5.2, 12.6, Math.PI],
-    ]) {
-      const dx = x - gx,
-        dz = z - gz;
-      const u = Math.abs(dx * Math.cos(a) - dz * Math.sin(a));
-      const v = Math.abs(dx * Math.sin(a) + dz * Math.cos(a));
-      height = Math.max(height, clamp(Math.min((3.84 - u) * 0.61, (1.92 - v) * 0.43), 0, 0.5));
-    }
-    return height;
-  }
   function resolve(p) {
     for (let i = 0; i < 3; i++) {
       for (const o of walls) {
@@ -49,14 +34,14 @@ export function arena({ banks, trees, posts, drifts }) {
         ['x', 'vx'],
         ['z', 'vz'],
       ]) {
-        if (Math.abs(p[k]) > limit - radius) {
-          p[k] = Math.sign(p[k]) * (limit - radius);
+        if (Math.abs(p[k]) > bounds[k] - radius) {
+          p[k] = Math.sign(p[k]) * (bounds[k] - radius);
           p[v] = 0;
         }
       }
     }
   }
-  // First circle hit on a segment, shared by camera pull-in and pursuit.
+  // First circle hit on a segment for line-of-sight pursuit.
   function clearance(a, b, width) {
     const dx = b.x - a.x,
       dz = b.z - a.z,
@@ -76,8 +61,8 @@ export function arena({ banks, trees, posts, drifts }) {
   }
   // A small visibility graph gives Mort routes around both horns and the trees.
   const nodes = [];
-  for (let z = -12; z <= 12; z += 1.5)
-    for (let x = -12; x <= 12; x += 1.5) {
+  for (let z = -bounds.z + 0.75; z <= bounds.z - radius; z += 1.5)
+    for (let x = -bounds.x + 1; x <= bounds.x - radius; x += 1.5) {
       const node = { x, z, edges: [] };
       if (walls.every((o) => distance(o, node) > o.r + radius + 0.14)) {
         for (const b of nodes)
@@ -89,7 +74,9 @@ export function arena({ banks, trees, posts, drifts }) {
       }
     }
   function path(a, b) {
-    if (clearance(a, b, radius) === 1) return b;
+    // A target pressed against a wall can be a few millimetres inside
+    // the clearance margin. Don't stop at the last node before a tag.
+    if (clearance(a, b, radius - 0.01) === 1) return b;
     let start,
       goal,
       sa = Infinity,
@@ -133,6 +120,9 @@ function racer(x, z, angle) {
     vz: 0,
     score: 0,
     phase: 0,
+    stride: 1.85,
+    ice: false,
+    driving: false,
     speed: 0,
     turn: 0,
     energy: 1,
@@ -146,8 +136,8 @@ export function newRound() {
     owner: -1,
     lock: 0,
     egg: { x: 0.04, z: 0.63 },
-    players: [racer(-2.01, 5.58, 0.405), racer(3.63, -0.58, -2.125)],
-    think: 0.85,
+    players: [racer(-3.28, 9.2, 0.37), racer(6.41, -1.42, -1.88)],
+    think: 0.98,
     waypoint: null,
     escape: null,
   };
@@ -159,17 +149,17 @@ function steer(round, world, dt) {
     round.think = 0.14;
     let target = round.egg;
     if (round.owner === 0) {
-      const lead = Math.min(0.32, distance(player, mort) * 0.04);
+      const lead = clamp((distance(player, mort) - 1) * 0.04, 0, 0.32);
       target = { x: player.x + player.vx * lead, z: player.z + player.vz * lead };
       if (world.clearance(player, target, radius) < 1) target = player;
     } else if (round.owner === 1) {
       if (!round.escape || distance(mort, round.escape) < 1.65 || distance(player, round.escape) < 3) {
         const spots = [
-          [-5, -2],
-          [1, -8],
-          [7, 1],
-          [3, 8],
-          [-5, 6],
+          [-12, -4],
+          [2, -12],
+          [12, 1],
+          [5, 11],
+          [-10, 9],
           [0, 0],
           [-7, 2],
         ];
@@ -194,9 +184,13 @@ function steer(round, world, dt) {
     round.waypoint = world.path(mort, target);
   }
   const w = round.waypoint;
-  return w
-    ? { x: w.x - mort.x, z: w.z - mort.z, sprint: round.owner === 0 && distance(player, mort) > 5 }
-    : { x: 0, z: 0 };
+  if (!w) return { x: 0, z: 0 };
+  const range = Math.max(0.16, distance(mort, w));
+  return {
+    x: (w.x - mort.x) / range,
+    z: (w.z - mort.z) / range,
+    sprint: round.owner === 0 && distance(player, mort) > 5,
+  };
 }
 
 export function tick(round, world, input, dt) {
@@ -209,40 +203,51 @@ export function tick(round, world, input, dt) {
   round.players.forEach((p, i) => {
     const { x, z, sprint } = commands[i],
       mag = Math.hypot(x, z);
-    const ice = world.ground(p) < 0.01;
+    const ice = world.ground(p) === 0;
+    p.driving = mag > 0.001;
     if (p.energy > 0.3) p.tired = false;
-    p.boost = !!(sprint && mag > 0.1 && !p.tired);
+    const wasBoosting = p.boost;
+    p.boost = !!(sprint && p.driving && !p.tired);
     p.energy = clamp(p.energy + dt * (p.boost ? -0.45 : 0.21), 0, 1);
     if (!p.energy) p.tired = true;
-    const pace = speed * (i === 1 ? 0.935 : 1) * (round.owner === i ? 0.91 : 1) * (p.boost ? 1.58 : 1);
+    const pace =
+      (i === 1 ? (4 * 118) / pixelsPerUnit : speed) *
+      (round.owner === i ? 0.9 : 1) *
+      (p.boost ? 1.6 : 1) *
+      (ice ? 1.3 : 1);
     const scale = pace / Math.max(mag, 1);
-    const grip = 1 - Math.exp(-dt * (ice ? (mag ? 4.9 : 2.45) : 15));
+    // Same response curves as gameScene's human move. Apply the burst on
+    // the first tick instead of waiting for acceleration to catch up.
+    const reversing = p.vx * x + p.vz * z < 0;
+    const response = ice ? (i === 0 ? 10 : 6) : i === 0 ? 64 : reversing ? 40 : 32;
+    const grip = 1 - Math.exp(-dt * (p.driving ? response : ice ? 4 : 40));
+    if (!wasBoosting && p.boost && !reversing) {
+      // Repeated sprint taps must not compound the previous burst.
+      const burst = Math.min(1.6, pace / Math.max(0.01, Math.hypot(p.vx, p.vz)));
+      p.vx *= burst;
+      p.vz *= burst;
+    }
     p.vx += (x * scale - p.vx) * grip;
     p.vz += (z * scale - p.vz) * grip;
-    const oldX = p.x,
-      oldZ = p.z;
+    if (!p.driving && Math.hypot(p.vx, p.vz) < 0.045) p.vx = p.vz = 0;
+    p.oldX = p.x;
+    p.oldZ = p.z;
     p.x += p.vx * dt;
     p.z += p.vz * dt;
     world.resolve(p);
-    p.speed = Math.hypot(p.x - oldX, p.z - oldZ) / dt;
-    const target = p.speed > 0.16 ? Math.atan2(p.vx, -p.vz) : p.angle;
-    const da = clamp(wrap(target - p.angle), -dt * 10, dt * 10);
-    p.angle = wrap(p.angle + da);
-    p.turn += (da / dt - p.turn) * (1 - Math.exp(-dt * 10));
-    if (!ice || mag > 0.1) p.phase = (p.phase + (p.speed * dt) / stride) % 1;
   });
   const d = distance(you, bot);
   let next = round.owner;
   if (next < 0) {
     const a = distance(you, round.egg),
       b = distance(bot, round.egg);
-    if (Math.min(a, b) <= 1.14) next = a <= b ? 0 : 1;
+    if (Math.min(a, b) <= radius + 0.4) next = a <= b ? 0 : 1;
   } else if (d <= radius * 2 + 0.07 && round.lock <= 0 && round.separated) next = 1 - next;
   if (next !== round.owner) {
     round.owner = next;
     round.think = 0;
     round.escape = null;
-    round.lock = 1.25;
+    round.lock = 1.8;
     round.separated = false;
     const loser = round.players[1 - next];
     if (d < 1.6 && d > 0) {
@@ -251,7 +256,7 @@ export function tick(round, world, input, dt) {
       loser.vz = (7 * (loser.z - winner.z)) / d;
     }
   }
-  if (d > 1.47) round.separated = true;
+  if (d > 2 * radius + 0.16) round.separated = true;
   if (d < 2 * radius) {
     const push = radius - d / 2;
     const x = d ? (bot.x - you.x) / d : 1,
@@ -262,6 +267,21 @@ export function tick(round, world, input, dt) {
     bot.z += push * z;
     world.resolve(you);
     world.resolve(bot);
+  }
+  // Animate the resolved travel, including wall slides and player separation.
+  for (const p of round.players) {
+    const dx = p.x - p.oldX,
+      dz = p.z - p.oldZ;
+    const travel = Math.hypot(dx, dz);
+    p.speed = travel / dt;
+    p.ice = world.ground(p) === 0;
+    const target = p.speed > 0.09 ? Math.atan2(dx, -dz) : p.angle;
+    const da = clamp(wrap(target - p.angle), -dt * 34, dt * 34);
+    p.angle = wrap(p.angle + da);
+    p.turn += (clamp(da / dt, -8, 8) - p.turn) * (1 - Math.exp(-dt * 14));
+    const length = clamp(1.23 + p.speed * 0.13, 1.28, 2.62);
+    p.stride += (length - p.stride) * (1 - Math.exp(-dt * 22));
+    if (p.driving || !p.ice) p.phase = (p.phase + travel / p.stride) % 1;
   }
   if (next >= 0) round.players[next].score += dt;
 }

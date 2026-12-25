@@ -451,7 +451,7 @@ export async function runner(stage, m) {
     }
   bake(detail);
   detail.children.forEach((o) => posture(o.geometry, m));
-  contact(g, 1.75, 3.92, 0, 0, 0.69);
-  contact(g, 0.72, 1.03, 0.35, 0.027, 0.93);
-  return { g, body, detail };
+  const shade = contact(g, 1.85, 4.2, 0, 0, 0.69);
+  const soles = [1, -1].map((side) => contact(g, 0.73, 1.03, side * 0.34, 0, 0.93));
+  return { g, body, detail, shade, soles };
 }

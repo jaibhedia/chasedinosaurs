@@ -19,14 +19,13 @@ import {
   unit,
   boxGeo,
   ico,
-  ball,
   box,
   rock,
   rod,
   flow,
   bake,
 } from './shapes.js';
-import { limit } from './match.js';
+import { bounds, gates, terrain } from './terrain.js';
 import { contact, glow, canvasTex } from './effects.js';
 import texUrl from './art/basin.webp';
 export function makeFjord(scene, engine) {
@@ -136,7 +135,7 @@ export function makeFjord(scene, engine) {
   }
   function pine(p, x, y, z, h) {
     const root = group(p, x, y, z);
-    if (Math.hypot(p.position.x, p.position.z) < 19)
+    if (Math.abs(p.position.x + x) < bounds.x && Math.abs(p.position.z + z) < bounds.z)
       trees.push({ x: p.position.x + x, z: p.position.z + z, r: h * 0.053 });
     root.scale.setScalar(h);
     root.rotation.y = rnd() * TAU;
@@ -264,7 +263,7 @@ export function makeFjord(scene, engine) {
     }
   }
   function bank(x, z, r, h, count) {
-    if (Math.hypot(x, z) < 19) banks.push({ x, z, r: r * 1.035 });
+    if (Math.hypot(x, z) < 29) banks.push({ x, z, r: r * 1.09 });
     let g = group(env, x, 0, z);
     let a = rnd() * TAU;
     const colors = [0x2b7592, 0x34748b, 0x418aa6, 0x285e75, 0x43869b];
@@ -305,38 +304,37 @@ export function makeFjord(scene, engine) {
   }
   for (let i = 0; i < 26; i++) {
     let a = (i / 26) * TAU;
-    let r = range(23, 30);
+    let r = range(34, 39);
     bank(cos(a) * r, sin(a) * r, range(4.1, 7), range(1.3, 5.7), 0);
   }
   for (const a of [
-    [-12, -5, 4, 2.12, 5],
-    [-10, 1, 3, 1.28, 4],
-    [11, -10, 4.7, 1.51, 0],
-    [13, -2, 3.6, 2.6, 6],
-    [10, 6.6, 3.2, 1.23, 4],
-    [-12.6, 10, 4.9, 1.71, 6],
-    [0, 16, 4, 1.5, 5],
-    [-7, -17, 3.9, 3, 3],
-    [3.9, -17.5, 3.9, 1.2, 5],
+    [-18, -7, 4, 2.12, 5],
+    [-15, 2, 2.5, 1.28, 4],
+    [13, -13, 4.7, 1.51, 0],
+    [19, -2, 3.6, 2.6, 6],
+    [15, 8, 3.2, 1.23, 4],
+    [-16.6, 13, 4.9, 1.71, 6],
+    [2, 19, 4, 1.5, 5],
+    [-9, -19, 3.9, 3, 3],
+    [3.9, -19, 3.9, 1.2, 5],
   ])
     bank(...a);
   function drift(x, z, w, d, h, count) {
     drifts.push({ x, z, w, d, h });
     let g = group(env, x, 0, z);
-    ball(g, snow, 0, -0.28, 0, w, h + 0.28, d);
     for (let j = 0; j < count; j++) {
       let t = range(-1, 1);
-      pine(g, w * t * 0.76, h * sqrt(1 - t * t) - 0.06, d * range(-0.29, 0.29), range(1.5, 3.8));
+      pine(g, w * t * 0.76, h * (1 - t * t) ** 2 - 0.05, d * range(-0.29, 0.29), range(1.5, 3.8));
     }
   }
   for (let a of [
-    [-9, -6, 3.4, 4, 0.58, 2],
-    [8, -6, 4.5, 3, 0.48, 4],
-    [-10, 5, 3, 4, 0.7, 4],
-    [10, 5, 4, 4, 0.52, 2],
-    [-4, -11, 7, 3, 0.42, 0],
-    [6, 11, 4, 3, 0.52, 4],
-    [-5, 12, 5, 3, 0.4, 4],
+    [-12, -9, 3.4, 4, 0.39, 2],
+    [9, -8, 4.5, 3, 0.38, 3],
+    [-12, 6, 3, 4, 0.41, 3],
+    [12, 4, 4, 4, 0.32, 3],
+    [-4, -14, 7, 3, 0.32, 0],
+    [8, 13, 4, 3, 0.32, 3],
+    [-10, 13, 4, 3, 0.29, 3],
   ])
     drift(...a);
   function hall(x, y, z, k) {
@@ -367,9 +365,9 @@ export function makeFjord(scene, engine) {
     box(h, wood, 0, 1.08, 2.32, 0.12, 2.1, 0.08);
     box(h, brass, 0, 2.7, 2.25, 0.49, 0.49, 0.12).rotation.z = PI / 4;
   }
-  hall(11, 1.98, -10, 1.08);
+  hall(13, 1.98, -13, 1.08);
   hall(-12, 2, -20, 1.13);
-  hall(2, 1.8, 17, 0.86);
+  hall(2, 1.8, 19, 0.86);
   function gate(x, z, rot) {
     for (const sign of [-1, 1])
       posts.push({ x: x + sign * 2.42 * cos(rot), z: z - sign * 2.42 * sin(rot), r: 0.86 });
@@ -423,8 +421,7 @@ export function makeFjord(scene, engine) {
     jewel.scale.y = 1.53;
     box(g, snow, 0, 5.42, 0.81, 0.035, 0.77, 0.02);
   }
-  gate(-2.5, -10.05, 0.13);
-  gate(-5.2, 12.6, PI);
+  for (const [x, z, rotation] of gates) gate(x, z, rotation);
   function rune(x, z, k, a) {
     posts.push({ x, z, r: 0.74 * k });
     const s = group(env, x, 0, z);
@@ -477,15 +474,9 @@ export function makeFjord(scene, engine) {
   }
   // The tide undercuts the shelves; break up the silhouette with packed snow,
   // platy blue shards and pockets of winter sedge.
-  for (let [x, z, w, d] of [
-    [-9, -6, 3.4, 4],
-    [8, -6, 4.5, 3],
-    [-10, 5, 3, 4],
-    [10, 5, 4, 4],
-    [-4, -11, 7, 3],
-    [6, 11, 4, 3],
-    [-5, 12, 5, 3],
-  ]) {
+  for (const { x, z, r: size } of banks) {
+    const w = size * 0.92,
+      d = w;
     for (let i = 0; i < 69; i++) {
       let a = (i * TAU) / 69,
         r = roll(0.78, 1.03),
@@ -532,7 +523,9 @@ export function makeFjord(scene, engine) {
     for (const side of [-1, 1]) {
       const rim = group(env);
       rim.rotation.y = (axis * PI) / 2;
-      for (let i = -limit; i <= limit; i += 0.6) {
+      const limit = axis ? bounds.x : bounds.z;
+      const span = axis ? bounds.z : bounds.x;
+      for (let i = -span; i <= span; i += 0.6) {
         const h = roll(0.35, 0.92);
         rock(rim, blueIce, i, 0.06, side * (limit + 0.39), 0.64, h, 0.51);
         rock(rim, snow, i, h + 0.014, side * (limit + 0.39), 0.53, 0.123, 0.465);
@@ -594,7 +587,51 @@ export function makeFjord(scene, engine) {
         );
     };
   }
+  const { positions, indices, ground } = terrain(drifts);
+  const surface = new T.BufferGeometry();
+  surface.setAttribute('position', new T.BufferAttribute(positions, 3));
+  surface.setIndex(new T.BufferAttribute(indices, 1));
+  surface.computeVertexNormals();
+  const snowMaterial = matCache.get(snow);
+  const powder = snowMaterial.clone();
+  powder.onBeforeCompile = snowMaterial.onBeforeCompile;
+  powder.customProgramCacheKey = snowMaterial.customProgramCacheKey;
+  const snowfield = mesh(scene, surface, powder);
   batch();
+  // Open a sightline through foreground scenery instead of snapping the
+  // chase camera overhead whenever its boom crosses a trunk or gate.
+  const focus = new T.Vector3();
+  const materials = new Set();
+  env.traverse((o) => {
+    if (o.isMesh) materials.add(o.material);
+  });
+  for (const material of materials) {
+    const compile = material.onBeforeCompile;
+    const key = material.customProgramCacheKey();
+    material.customProgramCacheKey = () => `sightline-${key}`;
+    material.onBeforeCompile = (shader, renderer) => {
+      compile.call(material, shader, renderer);
+      shader.uniforms.focus = { value: focus };
+      shader.vertexShader =
+        'varying vec3 relative;\n' +
+        shader.vertexShader.replace(
+          '#include <project_vertex>',
+          '#include <project_vertex>\nrelative=mvPosition.xyz;',
+        );
+      shader.fragmentShader =
+        'varying vec3 relative; uniform vec3 focus;\n' +
+        shader.fragmentShader.replace(
+          '#include <clipping_planes_fragment>',
+          `#include <clipping_planes_fragment>
+        if(focus.z < -1. && relative.z > focus.z+.48){
+          float along=relative.z/focus.z;
+          float radial=distance(relative.xy,focus.xy*along);
+          float fade=smoothstep(.48,1.12,relative.z-focus.z)*(1.-smoothstep(1.06,1.8,radial));
+          if(fade>fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.005837))))) discard;
+        }`,
+        );
+    };
+  }
   const mirrorMap = new T.WebGLRenderTarget(384, 216, { type: T.HalfFloatType });
   const mirrorProjection = new T.Matrix4();
   const ice = new T.MeshPhongMaterial({ color: 0xa4dbef, shininess: 95, specular: 0x315361 });
@@ -641,7 +678,7 @@ export function makeFjord(scene, engine) {
   const floor = mesh(scene, new T.PlaneGeometry(33, 33), ice);
   floor.rotation.x = -PI / 2;
   floor.castShadow = false;
-  const base = mesh(scene, new T.PlaneGeometry(110, 110), snow, 0, -0.055, 0);
+  const base = mesh(scene, new T.PlaneGeometry(110, 110), powder, 0, -0.055, 0);
   base.rotation.x = -PI / 2;
   base.castShadow = false;
   for (let [x, z] of [
@@ -662,7 +699,7 @@ export function makeFjord(scene, engine) {
   }
   glow(stage, -2.4, 5.4, -9.19, 2.6, 0x5bfffb, 0.58);
   for (let [x, y, z, k] of [
-    [11, 1.98, -10, 1.08],
+    [13, 1.98, -13, 1.08],
     [-12, 2, -20, 1.13],
   ]) {
     for (let s of [-1, 0, 1]) {
@@ -703,5 +740,18 @@ export function makeFjord(scene, engine) {
       0xd4f0ff,
     );
 
-  return { trees, banks, drifts, posts, floor, base, mirrorMap, mirrorProjection, sky, ready };
+  return {
+    trees,
+    banks,
+    ground,
+    posts,
+    floor,
+    base,
+    snowfield,
+    focus,
+    mirrorMap,
+    mirrorProjection,
+    sky,
+    ready,
+  };
 }

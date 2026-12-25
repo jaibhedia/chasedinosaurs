@@ -1,45 +1,62 @@
-import { T, rnd, range, PI, sin, cos, group, lit, mesh, rock, flow, bake } from './shapes.js';
-import { blur, glow } from './effects.js';
-export function makeEffects(stage, doux, mort) {
-  function skids(root, side) {
-    const spray = group(root, side * 0.35, 0, 0.15);
-    const fresh = lit(0xe6ffff),
-      frost = lit(0x9ae6f4);
-    for (let i = 0; i < 62; i++) {
-      const t = rnd(),
-        x = range(-0.39, 0.41) * t,
-        k = range(0.006, 0.03) * (1 - 0.5 * t);
-      const shard = rock(
-        spray,
-        i % 3 ? fresh : frost,
-        x,
-        0.027 + sin(PI * t) * range(0.025, 0.39),
-        t * 1.49,
-        k,
-        k * 0.84,
-        k * 1.71,
-      );
-      shard.rotation.set(range(-1, 1), range(-1, 1), range(-1, 1));
+import { T, range, PI, sin, cos, group, lit, mesh } from './shapes.js';
+import { blur, glow, canvasTex } from './effects.js';
+
+// A short, bounded trail in world space. Only stamp on a new footfall.
+export function footprints(stage, ground) {
+  const print = canvasTex((ctx) => {
+    ctx.fillStyle = 'white';
+    for (let toe = -1; toe <= 1; toe++) {
+      ctx.beginPath();
+      ctx.ellipse(64 + toe * 30, toe ? 57 : 49, 10, 39, toe * 0.4, 0, 2 * PI);
+      ctx.fill();
     }
-    for (let j = 0; j < 4; j++) {
-      let x = range(-0.16, 0.16);
-      flow(
-        spray,
-        j % 2 ? frost : fresh,
-        [
-          [x, 0.027, 0.09, 0],
-          [x * 0.88, 0.025, 0.68, 0.009],
-          [x * 1.4, 0.023, 1.65, 0.005],
-          [x * 1.77, 0.024, range(1.82, 2.76), 0],
-        ],
-        5,
-        3,
-      );
-    }
-    bake(spray);
-    return spray;
+    ctx.beginPath();
+    ctx.ellipse(64, 89, 24, 20, 0, 0, 2 * PI);
+    ctx.fill();
+  });
+  const geo = new T.PlaneGeometry(0.19, 0.26).rotateX(-PI / 2);
+  const marks = Array.from({ length: 24 }, () => {
+    const mark = mesh(
+      stage,
+      geo,
+      new T.MeshBasicMaterial({ map: print, transparent: true, depthWrite: false }),
+    );
+    mark.visible = false;
+    return mark;
+  });
+  let cursor = 0;
+  const up = new T.Vector3(0, 1, 0),
+    normal = new T.Vector3();
+  function stamp(x, z, angle, time) {
+    const mark = marks[cursor];
+    cursor = (cursor + 1) % marks.length;
+    const y = ground({ x, z });
+    mark.position.set(x, y + 0.008, z);
+    normal
+      .set(
+        ground({ x: x - 0.08, z }) - ground({ x: x + 0.08, z }),
+        0.16,
+        ground({ x, z: z - 0.08 }) - ground({ x, z: z + 0.08 }),
+      )
+      .normalize();
+    mark.quaternion.setFromUnitVectors(up, normal);
+    mark.rotateY(-angle);
+    mark.material.color.setHex(y === 0 ? 0xc4f6ff : 0x31628a);
+    mark.userData.start = time;
+    mark.visible = true;
   }
-  const tracks = [skids(doux.g, 1), skids(mort.g, 1)];
+  function fade(time) {
+    for (const mark of marks) {
+      if (!mark.visible) continue;
+      const age = time - mark.userData.start;
+      mark.visible = age >= 0 && age < 1.35;
+      mark.material.opacity = 0.54 * (1 - age / 1.35);
+    }
+  }
+  return { stamp, fade };
+}
+
+export function makeEffects(stage) {
   const egg = group(stage, 0.04, 0, 0.63),
     gem = group(egg, 0, 0.91, 0);
   const profile = Array.from({ length: 33 }, (_, i) => {
@@ -119,5 +136,5 @@ export function makeEffects(stage, doux, mort) {
       );
   };
 
-  return { egg, gem, flakes, tracks };
+  return { egg, gem, flakes };
 }

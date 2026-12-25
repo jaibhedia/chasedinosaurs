@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { modelScale } from './match.js';
 
 // The two sculpts share a running bind pose: right foot planted and left
 // foot folded underneath. Fit a three-link leg to each side of that pose.
@@ -12,23 +13,18 @@ function bindLeg(side, mort) {
   return [hip, knee, hock, heel];
 }
 /** @returns {[number[],number[],number[],number[],number]} */
-function legPose(t, amount, bob) {
-  // During contact, the sole travels back exactly the distance the body
-  // travels forward. Lift the heel and sweep the toes forward on recovery.
-  const stance = 0.38,
-    swing = Math.max(0, (t - stance) / (1 - stance));
+function legPose(swing, amount, bob, z, rise) {
   const lift = Math.sin(Math.PI * swing);
-  const z =
-    t < stance ? (t - stance / 2) * 3.25 : 0.6175 * Math.cos(Math.PI * swing) + 0.31 * Math.sin(tau * swing);
-  const heel = [0.114 + amount * 0.415 * lift * lift, 0.105 + amount * z];
-  const hock = [heel[0] + 0.426 - 0.09 * amount * lift, heel[1] + 0.191 + 0.18 * amount * lift];
+  const heel = [0.1 + rise + amount * (0.36 * lift * lift + 0.07 * lift), z];
+  // Fold the ankle as the foot trails back so the knee stays under the hip.
+  const hock = [heel[0] + 0.426 - 0.09 * amount * lift, 0.25 + 0.71 * heel[1] + 0.13 * amount * lift];
   const pelvis = [hip[0] + bob, hip[1]];
   const dy = hock[0] - pelvis[0],
     dz = hock[1] - pelvis[1],
     len = Math.hypot(dy, dz);
   const bend = Math.sqrt(Math.max(0.033, 0.655 ** 2 - (len / 2) ** 2));
   const knee = [pelvis[0] + dy * 0.5 - (dz / len) * bend, pelvis[1] + dz * 0.5 + (dy / len) * bend];
-  return [pelvis, knee, hock, heel, -amount * lift * (0.44 + 0.51 * Math.cos(swing * Math.PI))];
+  return [pelvis, knee, hock, heel, -amount * lift * lift * (0.44 + 0.51 * Math.cos(swing * Math.PI))];
 }
 function segment(bone, a, b, c, d) {
   const y = b[0] - a[0],
@@ -58,8 +54,57 @@ function segment(bone, a, b, c, d) {
   );
 }
 
-export function rig(model, mort) {
-  const { g, body, detail } = model;
+// The hip and shoulder are fused into the sculpt. Diffuse the joint weights
+// across connected triangles there, without softening the toes or claws.
+function smoothJoints(geo, ids, weights, boneCount) {
+  const pos = geo.attributes.position,
+    index = geo.index.array;
+  const neighbors = Array.from({ length: pos.count }, () => []);
+  const values = new Float32Array(pos.count * boneCount);
+  const joints = [];
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i),
+      z = pos.getZ(i);
+    if (y > 0.64 && y < 1.52 && z > -0.89 && z < 1.45) joints.push(i);
+    for (let k = i * 4; k < i * 4 + 4; k++) values[i * boneCount + ids[k]] += weights[k];
+  }
+  for (let i = 0; i < index.length; i += 3) {
+    const a = index[i],
+      b = index[i + 1],
+      c = index[i + 2];
+    neighbors[a].push(b, c);
+    neighbors[b].push(a, c);
+    neighbors[c].push(a, b);
+  }
+  const prev = values.slice();
+  for (let pass = 0; pass < 7; pass++) {
+    prev.set(values);
+    for (const i of joints) {
+      const offset = i * boneCount,
+        links = neighbors[i];
+      for (let j = 0; j < boneCount; j++) {
+        let sum = prev[offset + j];
+        for (const n of links) sum += prev[n * boneCount + j];
+        values[offset + j] = sum / (links.length + 1);
+      }
+    }
+  }
+  for (const i of joints) {
+    const row = values.subarray(i * boneCount, (i + 1) * boneCount);
+    let total = 0;
+    for (let k = i * 4; k < i * 4 + 4; k++) {
+      let best = 0;
+      for (let j = 1; j < boneCount; j++) if (row[j] > row[best]) best = j;
+      ids[k] = best;
+      total += weights[k] = row[best];
+      row[best] = 0;
+    }
+    for (let k = i * 4; k < i * 4 + 4; k++) weights[k] /= total;
+  }
+}
+
+export function rig(model, mort, ground, stamp) {
+  const { g, body, detail, soles, shade } = model;
   const bones = Array.from({ length: 14 }, () => {
     const b = new T.Bone();
     b.matrixAutoUpdate = false;
@@ -86,13 +131,13 @@ export function rig(model, mort) {
         weights[k] = 1 - w;
         weights[k + 1] = w;
       };
-      const arm = (z < -0.47 || (z < -0.11 && Math.abs(x) > 0.521)) && Math.abs(x) > 0.32 && y < 1.45;
+      const arm = (z < -0.4 || (z < -0.11 && Math.abs(x) > 0.521)) && Math.abs(x) > 0.32 && y < 1.45;
       if (arm) blend(0, 9 + side, 1 - smooth(y, 1.05, 1.45));
-      else if (z > 0.65 && y > 0.89) {
+      else if (z > 0.65 && y > (side && x < -0.2 ? 1.04 : 0.91)) {
         const t = Math.min(2.999, (z - 0.65) * 1.05),
           j = Math.floor(t);
         blend(j ? 10 + j : 0, 11 + j, t - j);
-      } else if (y < 1.51 && z > -0.465 && z < 1.61) {
+      } else if (y < 1.51 && z > (side ? -0.14 : -0.44) && z < 1.61) {
         // Classify by the actual joint positions, not by original mesh order.
         const [, knee, hock, heel] = binds[side];
         if (y > knee[0] - 0.15 && z < knee[1] + 0.265) {
@@ -111,8 +156,14 @@ export function rig(model, mort) {
             );
           if (y < hock[0] - 0.07) blend(base + 1, base + 2, 1 - smooth(y, hock[0] - 0.17, hock[0]));
         } else blend(0, base, smooth(Math.abs(x), 0.21, 0.36) * (1 - smooth(y, 1.09, 1.46)));
+        // Keep the belly on the torso even where it touches the bent thigh.
+        const belly = (1 - smooth(Math.abs(x), 0.14, 0.32)) * smooth(y, 0.74, 0.97);
+        weights[k] *= 1 - belly;
+        weights[k + 1] *= 1 - belly;
+        weights[k + 2] = belly;
       } else blend(0, 0, 0);
     }
+    if (geo.index) smoothJoints(geo, ids, weights, bones.length);
     geo.setAttribute('skinIndex', new T.Uint16BufferAttribute(ids, 4));
     geo.setAttribute('skinWeight', new T.Float32BufferAttribute(weights, 4));
     const skinned = new T.SkinnedMesh(geo, mesh.material);
@@ -124,25 +175,76 @@ export function rig(model, mort) {
   }
   skin(body);
   for (const part of [...detail.children]) skin(part);
-  let amount = 0;
+  g.scale.setScalar(modelScale);
+  let amount = 0,
+    runner;
+  const anchors = [null, null];
   return function pose(player, dt, time) {
-    amount += (Math.min(1, player.speed / 3) - amount) * (1 - Math.exp(-dt * 18));
+    if (runner !== player) {
+      runner = player;
+      anchors.fill(null);
+      amount = 0;
+    }
+    const running = player.driving || !player.ice;
+    amount += ((running ? Math.min(1, player.speed / 1.6) : 0) - amount) * (1 - Math.exp(-dt * 28));
     const t = player.phase;
-    const bob = -Math.cos((t - 0.19) * tau * 2) * 0.054 * amount + 0.018 * Math.sin(time * 3) * (1 - amount);
-    bones[0].matrix.makeTranslation(0, bob, 0);
+    const stride = player.stride / modelScale;
+    const stance = Math.min(0.44, 1.35 / stride);
+    const bob =
+      -Math.cos((t - stance / 2) * tau * 2) * 0.075 * amount + 0.018 * Math.sin(time * 3) * (1 - amount);
+    const c = Math.cos(player.angle),
+      s = Math.sin(player.angle);
+    const sample = (x, z) => ground({ x: player.x + c * x - s * z, z: player.z + s * x + c * z });
+    const incline = Math.atan2(sample(0, -0.35) - sample(0, 0.35), 0.7);
+    shade.rotation.set(-Math.PI / 2 + incline, 0, Math.atan2(sample(0.3, 0) - sample(-0.3, 0), 0.6), 'ZXY');
+    const lean = player.turn * amount * 0.018;
+    bones[0].matrix.makeRotationZ(-lean).setPosition(-Math.sin(lean) * hip[0], bob, 0);
     for (let i = 0; i < 2; i++) {
       const base = 1 + 4 * i,
         phase = (t + i * 0.5) % 1;
+      const swing = Math.max(0, (phase - stance) / (1 - stance));
+      const reach = (stride * stance) / 2;
+      const sweep = swing
+        ? reach * Math.cos(Math.PI * swing) + 0.28 * Math.sin(tau * swing)
+        : stride * phase - reach;
+      const side = i ? -0.326 : 0.348;
+      let z = 0.105 + amount * sweep,
+        lateral = 0;
+      // Pin the ball of the foot in the world through stance. Release it
+      // early on a hard pivot rather than stretching the leg across the body.
+      if (swing || !running || player.speed < 0.3) anchors[i] = null;
+      else if (!anchors[i]) {
+        const x = player.x + modelScale * (c * side - s * (z - 0.17));
+        const footZ = player.z + modelScale * (s * side + c * (z - 0.17));
+        anchors[i] = { x, z: footZ };
+        stamp(x, footZ, player.angle, time);
+      } else {
+        const dx = (anchors[i].x - player.x) / modelScale,
+          dz = (anchors[i].z - player.z) / modelScale;
+        const across = c * dx + s * dz - side,
+          back = c * dz - s * dx + 0.17;
+        if (Math.abs(across) < 0.28 && Math.abs(back - z) < 0.35) {
+          lateral = across;
+          z = back;
+        } else anchors[i] = null;
+      }
+      const rise =
+        (sample((side + lateral) * modelScale, (z - 0.17) * modelScale) - g.position.y) / modelScale;
       const rest = binds[i],
-        to = legPose(phase, amount, bob);
+        to = legPose(swing, amount, bob, z, rise);
+      soles[i].position.set(side + lateral, rise + 0.02, z - 0.17);
+      soles[i].material.opacity = 0.92 * (1 - amount * Math.sin(swing * Math.PI));
+      soles[i].rotation.copy(shade.rotation);
       for (let j = 0; j < 3; j++) segment(bones[base + j], rest[j], rest[j + 1], to[j], to[j + 1]);
-      const foot = bones[base + 3].matrix.makeRotationX(to[4] + (i ? 0.916 : 0));
+      bones[base + 1].matrix.elements[12] = lateral * 0.45;
+      bones[base + 2].matrix.elements[12] = lateral;
+      const foot = bones[base + 3].matrix.makeRotationX(to[4] + incline + (i ? 0.916 : 0));
       const y = foot.elements[5],
-        z = foot.elements[6];
+        sin = foot.elements[6];
       foot.setPosition(
-        0,
-        to[3][0] - y * rest[3][0] + z * rest[3][1],
-        to[3][1] - z * rest[3][0] - y * rest[3][1],
+        lateral,
+        to[3][0] - y * rest[3][0] + sin * rest[3][1],
+        to[3][1] - sin * rest[3][0] - y * rest[3][1],
       );
       const arm = bones[9 + i].matrix.makeRotationX(-0.37 * amount * Math.cos(phase * tau));
       arm.setPosition(

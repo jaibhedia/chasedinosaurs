@@ -1,11 +1,12 @@
 import * as T from 'three';
 import { makeFjord } from './fjord.js';
 import { runner, forearms } from './dinosaurs.js';
-import { makeEffects } from './arenaFx.js';
+import { makeEffects, footprints } from './arenaFx.js';
 import { makeGrade } from './grade.js';
 import { controls } from './controls.js';
 import { rig } from './stride.js';
-import { arena, newRound, tick, duration } from './match.js';
+import { arena, newRound, tick, duration, modelScale } from './match.js';
+import { bounds } from './terrain.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = document.querySelector('canvas');
@@ -15,6 +16,7 @@ const coarse = matchMedia('(pointer:coarse)').matches;
 const perf = new URLSearchParams(location.search).has('stats');
 const goal = 'Keep the golden egg longer than Mort in 45 seconds. Bump him to steal it back.';
 const clock = (t) => `0:${String(Math.ceil(t)).padStart(2, '0')}`;
+const radarScale = 127 / Math.hypot(bounds.x, bounds.z);
 
 function hud(game, input, world) {
   const [d, m] = game.players;
@@ -31,15 +33,22 @@ function hud(game, input, world) {
   map.rotate(-input.yaw);
   const dot = (p, color, r) => {
     map.beginPath();
-    map.arc(p.x * 9, p.z * 9, r, 0, Math.PI * 2);
+    map.arc(p.x * radarScale, p.z * radarScale, r, 0, Math.PI * 2);
     map.fillStyle = color;
     map.fill();
   };
-  for (const w of world.walls) dot(w, '#88bfc7aa', w.r * 9);
+  map.strokeStyle = '#acd7dd88';
+  map.strokeRect(
+    -bounds.x * radarScale,
+    -bounds.z * radarScale,
+    2 * bounds.x * radarScale,
+    2 * bounds.z * radarScale,
+  );
+  for (const w of world.walls) dot(w, '#88bfc7aa', w.r * radarScale);
   dot(game.players[game.owner] ?? game.egg, '#ffce4f', 14);
   dot(m, '#ff7744', 9);
   dot(d, '#77f7ff', 9);
-  map.translate(d.x * 9, d.z * 9);
+  map.translate(d.x * radarScale, d.z * radarScale);
   map.rotate(input.yaw);
   map.beginPath();
   map.moveTo(0, -25);
@@ -64,8 +73,9 @@ async function start() {
   const models = await Promise.all([runner(stage, false), runner(stage, true)]);
   const arms = forearms(camera);
   scene.add(camera);
-  const poses = models.map((model, i) => rig(model, i === 1));
-  const { egg, gem, flakes, tracks } = makeEffects(stage, ...models);
+  const tracks = footprints(stage, world.ground);
+  const poses = models.map((model, i) => rig(model, i === 1, world.ground, tracks.stamp));
+  const { egg, gem, flakes } = makeEffects(stage);
   const rich = renderer.extensions.has('EXT_color_buffer_float');
   if (!rich) fjord.mirrorMap.texture.type = T.UnsignedByteType;
   const finish = rich ? makeGrade(renderer, canvas, scene) : (c) => renderer.render(scene, c);
@@ -73,8 +83,9 @@ async function start() {
     reflected = -1;
   let game = newRound(),
     state = 'ready',
-    last = 0,
-    accumulator = 0;
+    last = 0;
+  const lead = new T.Vector2();
+  let cameraGround = world.ground(game.players[0]);
   let frames = 0,
     since = 0,
     slow = 0,
@@ -106,16 +117,16 @@ async function start() {
       m.g.position.set(actor.x, y, actor.z);
       m.g.rotation.y = -actor.angle;
       poses[i](actor, dt, time);
-      tracks[i].visible = actor.speed > 1.1 && y < 0.01;
-      tracks[i].scale.z = Math.min(1, actor.speed / 6);
     }
+    tracks.fade(time);
     const owner = game.players[game.owner];
     if (owner) {
-      egg.position.set(owner.x, world.ground(owner) + 2.31, owner.z);
-      egg.scale.setScalar(0.6);
+      // Leave the carrier's head and leading foot readable from the higher camera.
+      egg.position.set(owner.x, world.ground(owner) + 3.85 * modelScale, owner.z);
+      egg.scale.setScalar(0.34);
     } else {
       egg.position.set(game.egg.x, 0, game.egg.z);
-      egg.scale.setScalar(1);
+      egg.scale.setScalar(0.72);
     }
     gem.position.y = 0.95 + 0.09 * Math.sin(time * 4);
     egg.rotation.y = time * 0.94;
@@ -124,27 +135,29 @@ async function start() {
       c = Math.cos(input.yaw),
       height = world.ground(p);
     const portrait = camera.aspect < 1.16;
-    const fov = (input.first ? 76 : portrait ? 76 : 56) + (p.boost ? 5 : 0);
+    const fov = (input.first ? 76 : portrait ? 74 : 56) + (p.boost ? 3 : 0);
     camera.fov += dt ? (fov - camera.fov) * (1 - Math.exp(-dt * 9)) : fov - camera.fov;
     camera.updateProjectionMatrix();
     const fp = input.first;
-    let pitch = input.pitch + (fp ? 0.155 : 0.32);
-    let close = fp;
+    const pitch = input.pitch + (fp ? 0.125 : 0.56);
+    cameraGround += (height - cameraGround) * (1 - Math.exp(-dt * 18));
     if (fp) {
-      camera.position.set(p.x + s * 0.29, height + 1.91, p.z - c * 0.29);
+      camera.position.set(p.x + s * 0.14, cameraGround + 1.91 * modelScale, p.z - c * 0.14);
     } else {
-      const arm = portrait ? 7.45 : 6.7;
-      const offset = portrait ? 0.38 : 1.93;
-      const dx = -s * arm + c * offset,
-        dz = c * arm + s * offset;
-      const clear = world.clearance(p, { x: p.x + dx, z: p.z + dz }, 0.41);
-      // Move overhead before the boom can tunnel through a hill or a trunk.
-      const fraction = Math.min(1, clear);
-      camera.position.set(p.x + dx * fraction, height + 3.77 + (1 - fraction) * 1.34, p.z + dz * fraction);
-      pitch += 1.04 * (1 - fraction) ** 2;
-      close = fraction < 0.12;
+      // Follow immediately. Only the short look-ahead and terrain height ease.
+      const blend = 1 - Math.exp(-dt * 9);
+      lead.x += (p.vx * 0.068 - lead.x) * blend;
+      lead.y += (p.vz * 0.068 - lead.y) * blend;
+      const distance = portrait ? 7.65 : 6.85;
+      const elevation = pitch + 0.16;
+      const arm = distance * Math.cos(elevation);
+      camera.position.set(
+        p.x - s * arm + lead.x,
+        cameraGround + 0.46 + distance * Math.sin(elevation),
+        p.z + c * arm + lead.y,
+      );
     }
-    camera.rotation.set(-Math.min(1.49, pitch), -input.yaw, 0, 'YXZ');
+    camera.rotation.set(-pitch, -input.yaw, 0, 'YXZ');
     models[0].g.visible = !fp;
     arms.forEach((arm, i) => {
       const side = i ? 1 : -1;
@@ -161,8 +174,8 @@ async function start() {
       egg.position.set(0, -0.351, -0.51);
       egg.scale.setScalar(0.166);
     } else if (egg.parent !== stage) stage.add(egg);
-    if (close && !fp && game.owner === 0) egg.position.y -= 0.33;
-    const { mirrorMap, mirrorProjection, floor, base } = fjord;
+    const { mirrorMap, mirrorProjection, floor, base, snowfield, focus } = fjord;
+    focus.set(0, 0, 0);
     if (reflected < 0 || now - reflected > 80) {
       reflected = now;
       mirror.copy(camera, false);
@@ -174,13 +187,14 @@ async function start() {
       mirror.updateMatrixWorld();
       mirrorProjection.multiplyMatrices(mirror.projectionMatrix, mirror.matrixWorldInverse);
       camera.visible = false;
-      floor.visible = base.visible = false;
+      floor.visible = base.visible = snowfield.visible = false;
       renderer.setRenderTarget(mirrorMap);
       renderer.render(scene, mirror);
       renderer.setRenderTarget(null);
       camera.visible = true;
-      floor.visible = base.visible = true;
+      floor.visible = base.visible = snowfield.visible = true;
     }
+    if (!fp) camera.worldToLocal(focus.set(p.x, height + 0.46, p.z));
     finish(camera);
     if (now - hudTime > 50 || !dt) {
       hud(game, input, world);
@@ -210,7 +224,8 @@ async function start() {
       game = newRound();
       input.yaw = 0.37;
       input.pitch = 0;
-      accumulator = 0;
+      lead.set(0, 0);
+      cameraGround = world.ground(game.players[0]);
       reflected = -1;
     }
     state = 'playing';
@@ -226,11 +241,10 @@ async function start() {
     if (state !== 'playing') return;
     const dt = Math.max(0, Math.min(0.25, (now - last) / 1000));
     last = now;
-    accumulator += dt;
-    while (accumulator >= step) {
-      tick(game, world, input.command(step), step);
-      accumulator -= step;
-    }
+    // Consume the entire frame, avoiding alternating one- and two-tick
+    // camera jumps when a 60 Hz display samples a 90 Hz simulation.
+    const steps = Math.ceil(dt / step);
+    for (let i = 0; i < steps; i++) tick(game, world, input.command(dt / steps), dt / steps);
     draw(dt, now);
     frames++;
     if (perf) performance.mark('amber-frame');

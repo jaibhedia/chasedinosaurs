@@ -7,7 +7,7 @@ The first playable slice is a 45-second solo match in Frostbite Fjord’s fossil
 ## Direction to preserve
 
 - Keep the approved **Amberlight** look: athletic dinosaurs with recognizable silhouettes, warm highlights against blue ice, carved horn gates and the submerged fossil. Doux is lean and crested; Mort is heavier and horned. Review substantial art changes in stills before implementation.
-- Favor readable pursuit, planted feet and responsive controls. Use the same geometry for rendering, navigation and collisions. Trunks, rock walls and pillars block; steps and floors are traversable.
+- Use the 2D Fjord as the reference for speed, stopping, reversals and room to dodge. Feet should plant on the visible terrain. Trunks, rock walls and pillars block; steps and floors are traversable.
 - Use Three.js and a lightweight ground-plane simulation for this experiment. The `/amberlight/` entry is separate from the Phaser game. Compare actual loading and frame times before adding heavier technology.
 
 Validate the feel and mobile performance before expanding to the full cast, arenas or multiplayer. The longer-term target remains at least ten concurrent rooms. Keep the existing 2D game playable.
