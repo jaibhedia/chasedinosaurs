@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { arena, duration, newRound, pixelsPerUnit, radius, tick } from './match.js';
 import { terrain } from './terrain.js';
+import { contact } from './contact.js';
 
 const dt = 1 / 90;
 const idle = { x: 0, z: 0 };
@@ -93,4 +94,54 @@ test('Mort can tag a sprinting carrier pinned between the north bank and boundar
   assert.equal(game.owner, 0);
   for (let i = 0; i < 720; i++) tick(game, world, forward, 1 / 120);
   assert.equal(game.owner, 1);
+});
+
+test('a sprint stops nose to nose, even while the egg is protected', () => {
+  const game = newRound(),
+    world = arena(ice);
+  const [doux, mort] = game.players;
+  Object.assign(doux, { x: 0, z: 3, angle: 0 });
+  Object.assign(mort, { x: 0, z: 0, angle: Math.PI });
+  Object.assign(game, { think: 10, owner: 1, lock: 2 });
+  const rush = { x: 0, z: -1, sprint: true };
+  for (let i = 0; i < 90; i++) {
+    tick(game, world, rush, dt);
+    assert.ok(doux.z > 2.2 && Math.abs(mort.z) < 1e-6);
+  }
+  assert.equal(game.owner, 1);
+  assert.ok(doux.speed < 0.001);
+  tick(game, world, { x: 0, z: 1 }, dt);
+  assert.ok(doux.vz > 0);
+});
+
+test('a broadside tag transfers at the flank, then requires a clean break to tag back', () => {
+  const game = newRound(),
+    world = arena(ice);
+  const [doux, mort] = game.players;
+  Object.assign(doux, { x: 0, z: 1.46, angle: 0, vz: -6 });
+  Object.assign(mort, { x: 0, z: 0, angle: Math.PI / 2 });
+  Object.assign(game, { think: 10, owner: 1, separated: true });
+  tick(game, world, { x: 0, z: -1 }, dt);
+  assert.equal(game.owner, 0);
+  assert.ok(doux.z > 1.4);
+  assert.ok(Math.abs(contact(doux, mort).gap) < 1e-6);
+  game.think = 10;
+  mort.vz = 0;
+  for (let i = 0; i < 200; i++) tick(game, world, { x: 0, z: -1 }, dt);
+  assert.equal(game.owner, 0);
+});
+
+test('a pivot alongside another runner leaves room to slide without a tail launch', () => {
+  const game = newRound(),
+    world = arena(ice);
+  const [doux, mort] = game.players;
+  Object.assign(doux, { x: 0, z: 5, angle: 0, vz: -5 });
+  Object.assign(mort, { x: 0.59, z: 5, angle: 0 });
+  game.think = 10;
+  for (let i = 0; i < 18; i++) {
+    tick(game, world, { x: 1, z: -1 }, dt);
+    assert.ok(contact(doux, mort).gap >= -1e-5);
+    assert.ok(Math.max(doux.speed, mort.speed) < 9);
+  }
+  assert.ok(doux.z < 4.5);
 });

@@ -8,7 +8,9 @@
 
 **Movement pass:** Smaller runners, a wider basin and a higher chase view. Doux uses the 2D speed and response curves; `terrain.js` supplies both visible snow and traction. Strides follow actual travel, with planted feet, contact shadows and fading prints.
 
-**Verified:** `npm run check:3d` (JS check and six simulation tests) and `npm run build:3d` passed. Chrome smoke tests covered pickup, sprint, camera switching, pause/restart and emulated touch. Desktop baseline: ~1.14 MB compressed, 60 FPS at 1280×720 on Apple M1 Chrome (5.2-second sample).
+**Solid runners:** `contact.js` uses rotating snout-to-tail outlines for blocking and egg tags. Glancing hits preserve sideways movement. Terrain navigation still uses the smaller foot radius.
+
+**Verified:** `npm run check:3d` (JS check and nine simulation tests) and `npm run build:3d` passed. Chrome checks covered head-on blocking, pursuit, pickup, sprint, cameras, pause/restart and emulated touch. Desktop baseline: ~1.14 MB compressed, 60 FPS at 1280×720 on Apple M1 Chrome (5.2-second sample).
 
 **Next:** Get player feedback on snow reversals, ice turns and chase spacing against the original 2D game. Check sustained performance on real phones before expanding scope.
 

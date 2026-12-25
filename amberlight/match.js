@@ -1,10 +1,11 @@
 import { bounds } from './terrain.js';
+import { collide } from './contact.js';
 
 // Match the 2D Fjord's 64px body, 504px/s Doux and 1280px reference view.
-// The tail isn't part of the tag hitbox.
+// The foot radius is for terrain navigation; runners use their oriented outlines.
 export const pixelsPerUnit = 104;
 export const radius = 32 / pixelsPerUnit;
-export const modelScale = 0.46;
+export { modelScale } from './contact.js';
 export const duration = 45;
 const speed = (4.2 * 120) / pixelsPerUnit;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -235,14 +236,21 @@ export function tick(round, world, input, dt) {
     p.x += p.vx * dt;
     p.z += p.vz * dt;
     world.resolve(p);
+    // Face the intended travel before testing the outlines. A collision
+    // correction must not turn a stopped runner around on the next frame.
+    const dx = p.x - p.oldX,
+      dz = p.z - p.oldZ;
+    const target = Math.hypot(dx, dz) > dt * 0.09 ? Math.atan2(dx, -dz) : p.angle;
+    p.oldAngle = p.angle;
+    p.angle += clamp(wrap(target - p.angle), -dt * 34, dt * 34);
   });
-  const d = distance(you, bot);
+  const hit = collide(you, bot, world, dt);
   let next = round.owner;
   if (next < 0) {
     const a = distance(you, round.egg),
       b = distance(bot, round.egg);
     if (Math.min(a, b) <= radius + 0.4) next = a <= b ? 0 : 1;
-  } else if (d <= radius * 2 + 0.07 && round.lock <= 0 && round.separated) next = 1 - next;
+  } else if (hit.gap <= 1e-6 && round.lock <= 0 && round.separated) next = 1 - next;
   if (next !== round.owner) {
     round.owner = next;
     round.think = 0;
@@ -250,35 +258,23 @@ export function tick(round, world, input, dt) {
     round.lock = 1.8;
     round.separated = false;
     const loser = round.players[1 - next];
-    if (d < 1.6 && d > 0) {
-      const winner = round.players[next];
-      loser.vx = (7 * (loser.x - winner.x)) / d;
-      loser.vz = (7 * (loser.z - winner.z)) / d;
+    if (hit.gap <= 1e-6) {
+      const push = next === 0 ? 7 : -7;
+      loser.vx = hit.x * push;
+      loser.vz = hit.z * push;
     }
   }
-  if (d > 2 * radius + 0.16) round.separated = true;
-  if (d < 2 * radius) {
-    const push = radius - d / 2;
-    const x = d ? (bot.x - you.x) / d : 1,
-      z = d ? (bot.z - you.z) / d : 0;
-    you.x -= push * x;
-    you.z -= push * z;
-    bot.x += push * x;
-    bot.z += push * z;
-    world.resolve(you);
-    world.resolve(bot);
-  }
+  if (hit.gap > 0.16) round.separated = true;
   // Animate the resolved travel, including wall slides and player separation.
   for (const p of round.players) {
     const dx = p.x - p.oldX,
       dz = p.z - p.oldZ;
     const travel = Math.hypot(dx, dz);
+    const da = p.angle - p.oldAngle;
+    p.angle = wrap(p.angle);
+    p.turn += (clamp(da / dt, -8, 8) - p.turn) * (1 - Math.exp(-dt * 14));
     p.speed = travel / dt;
     p.ice = world.ground(p) === 0;
-    const target = p.speed > 0.09 ? Math.atan2(dx, -dz) : p.angle;
-    const da = clamp(wrap(target - p.angle), -dt * 34, dt * 34);
-    p.angle = wrap(p.angle + da);
-    p.turn += (clamp(da / dt, -8, 8) - p.turn) * (1 - Math.exp(-dt * 14));
     const length = clamp(1.23 + p.speed * 0.13, 1.28, 2.62);
     p.stride += (length - p.stride) * (1 - Math.exp(-dt * 22));
     if (p.driving || !p.ice) p.phase = (p.phase + travel / p.stride) % 1;
