@@ -1,7 +1,7 @@
 import { T, group, mesh, bake, flow, rod, box, ball, shine, lit } from './shapes.js';
 import { glow } from './effects.js';
 import { gates, local } from './terrain.js';
-import { blastReach } from './powers.js';
+import { blastReach, entryTime, exitTime } from './powers.js';
 import { eruptionMs, warningMs } from '../src/scene/icequake';
 
 const colors = {
@@ -93,15 +93,87 @@ function ring(root, r, width, color) {
   m.rotation.x = -Math.PI / 2;
   return m;
 }
+// A translucent, inward spiralling field shows which two arches are linked.
+// During a crossing it closes over the runner, then bursts out of the far gate.
+function portal(stage, world, p, index) {
+  const root = group(stage, p.x, world.ground(p) + 0.02, p.z);
+  root.rotation.y = p.yaw;
+  const uniforms = { phase: { value: 0 }, pulse: { value: 0 } };
+  const veil = mesh(
+    root,
+    new T.PlaneGeometry(1.74, 2.2),
+    new T.ShaderMaterial({
+      uniforms,
+      transparent: true,
+      depthWrite: false,
+      side: T.DoubleSide,
+      blending: T.AdditiveBlending,
+      vertexShader: `varying vec2 v;
+      void main(){ v=uv*2.-1.;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+      fragmentShader: `varying vec2 v; uniform float phase,pulse;
+      void main(){
+        float r=length(v), a=atan(v.y,v.x+.0001);
+        float swirl=.5+.5*cos(3.*a+11.*r+phase*2.5);
+        float rim=1.-smoothstep(.008,.042,abs(r-.86+.022*sin(phase+4.*a)));
+        float runes=step(.48,cos(a*28.-phase))*smoothstep(.9,.95,r);
+        float fog=(.08+.37*pow(swirl,4.))*(1.-smoothstep(.77,1.,r));
+        float alpha=(fog+.58*rim+.72*runes+pulse*.85)*(1.-smoothstep(.96,1.,r));
+        gl_FragColor=vec4(mix(vec3(.06,.78,1.),vec3(.85,1.,1.),rim*.55+pulse*.45),alpha);
+      }`,
+    }),
+    0,
+    1.03,
+    0,
+  );
+  const light = glow(root, 0, 0.94, 0, 2.5, 0x45faff, 0.36);
+  const wave = ring(root, 0.7, 0.038, 0xbfffff);
+  const sparks = new T.BufferGeometry();
+  const points = new T.BufferAttribute(new Float32Array(32 * 3), 3);
+  sparks.setAttribute('position', points);
+  const motes = new T.Points(
+    sparks,
+    new T.PointsMaterial({ color: 0xc0ffff, size: 0.064, transparent: true, depthWrite: false }),
+  );
+  motes.frustumCulled = false;
+  root.add(motes);
+  return (field, reduced) => {
+    const age = field.transfer ? (field.elapsed - field.transfer.start) / 1000 : Infinity;
+    const incoming = field.transfer?.index === index;
+    const u = incoming ? age / entryTime : (age - entryTime) / exitTime;
+    const active = u >= 0 && u < 1;
+    const pulse = active ? (incoming ? u : 1 - u) : 0;
+    root.visible = active || field.elapsed >= field.state.gateUntil;
+    if (!root.visible) return;
+    const t = reduced ? 0 : field.elapsed / 1000;
+    uniforms.phase.value = t;
+    uniforms.pulse.value = pulse;
+    light.material.opacity = 0.3 + 0.55 * pulse;
+    veil.scale.setScalar(reduced ? 1 : 1 - 0.48 * pulse);
+    wave.material.opacity = 0.53 + 0.45 * pulse;
+    wave.scale.setScalar(!reduced && active ? (incoming ? 1.9 - 1.55 * u : 0.4 + 2.5 * u) : 1);
+    for (let i = 0; i < points.count; i++) {
+      const theta = i * 2.4 + t * 1.6,
+        r =
+          active && !reduced ? 0.18 + (1 - pulse) * (1 + (i % 4) * 0.28) : 0.79 + 0.12 * Math.sin(i + t * 4);
+      points.setXYZ(i, r * Math.cos(theta), 1 + r * Math.sin(theta), Math.sin(theta * 3) * (0.22 + pulse));
+    }
+    points.needsUpdate = true;
+  };
+}
 export function fieldFx(stage, world, models) {
   const shapes = relics();
-  const arches = gates.map((p) => {
-    const root = group(stage, p.x, world.ground(p) + 0.02, p.z);
-    ring(root, 0.56, 0.04, 0x66ffff);
-    glow(root, 0, 0.6, 0, 1.9, 0x45faff, 0.58);
-    for (let i = 0; i < 3; i++) ring(root, 0.42, 0.018, 0xbfffff);
-    return root;
-  });
+  // Drape ground indicators across the same ramps as the feet. A rigid
+  // horizontal ring disappears halfway into the snow on a climb.
+  function conform(ring, p, base) {
+    const attr = ring.geometry.attributes.position;
+    for (let i = 0; i < attr.count; i++) {
+      const x = p.x + attr.getX(i) * ring.scale.x,
+        z = p.z - attr.getY(i) * ring.scale.y;
+      attr.setZ(i, (world.ground({ x, z }) - base) / ring.scale.z);
+    }
+    attr.needsUpdate = true;
+  }
+  const arches = gates.map((p, i) => portal(stage, world, p, i));
   const drops = Array.from({ length: 4 }, () => {
     const root = group(stage);
     const symbol = group(root);
@@ -140,7 +212,7 @@ export function fieldFx(stage, world, models) {
     cracks.clear();
     for (const f of faults) {
       const line = f.line.map(local);
-      const path = new T.CatmullRomCurve3(line.map((p) => new T.Vector3(p.x, 0.027, p.z)));
+      const path = new T.CatmullRomCurve3(line.map((p) => new T.Vector3(p.x, world.ground(p) + 0.027, p.z)));
       const crack = mesh(
         cracks,
         new T.TubeGeometry(path, 12, 0.055, 4, false),
@@ -152,24 +224,25 @@ export function fieldFx(stage, world, models) {
           new T.ConeGeometry(0.2, 1, 5),
           new T.MeshPhongMaterial({ color: 0x8af1ff }),
           p.x,
-          0.5,
+          world.ground(p) + 0.5,
           p.z,
         );
     }
   }
-  return (game, camera) => {
+  return (game, camera, reduced) => {
     const { field, players } = game;
     const time = field.elapsed / 1000;
-    for (const root of arches) {
-      root.visible = field.elapsed >= field.state.gateUntil;
-      for (let i = 2; i < 5; i++) root.children[i].position.y = (time + i / 3) % 1;
-    }
+    for (const animate of arches) animate(field, reduced);
     let count = 0;
     for (const site of field.sites) {
       if (!site.item) continue;
       const { root, symbol, light, circle } = drops[count++];
       root.visible = true;
-      root.position.set(site.x, world.ground(site) + 0.04, site.z);
+      if (root.position.x !== site.x || root.position.z !== site.z) {
+        const base = world.ground(site);
+        root.position.set(site.x, base + 0.04, site.z);
+        conform(circle, site, base);
+      }
       for (const child of symbol.children) child.visible = child.name === site.item;
       symbol.quaternion.copy(camera.quaternion);
       symbol.rotateY(0.45 * Math.sin(time * 2 + site.x));
@@ -181,12 +254,19 @@ export function fieldFx(stage, world, models) {
     for (const [i, p] of players.entries()) {
       const { skin, aura, shield } = runners[i];
       const y = world.ground(p);
-      skin.emissive.setHex(i ? 0xff3a0c : 0x10edff);
-      skin.emissiveIntensity = p.power ? 0.36 + 0.12 * Math.sin(time * 16) : 0;
+      skin.emissive.setHex(p.entering || p.warp ? 0x91ffff : i ? 0xff3a0c : 0x10edff);
+      skin.emissiveIntensity = p.entering
+        ? 1 - p.entering
+        : p.warp
+          ? p.warp / exitTime
+          : p.power
+            ? 0.36 + 0.12 * Math.sin(time * 16)
+            : 0;
       aura.visible = !!(p.active || p.power || p.warp || p.freeze);
       aura.position.set(p.x, y + 0.05, p.z);
       aura.material.color.setHex(colors[p.active] ?? (i && p.power ? 0xff7431 : 0x7fffff));
       aura.scale.setScalar(p.warp ? 2 - p.warp * 3 : 1 + 0.085 * Math.sin(time * 12));
+      if (aura.visible) conform(aura, p, y);
       shield.visible = p.active === 'shell' || p.freeze > 0;
       shield.material.color.setHex(p.freeze ? 0x87dfff : 0x90ffca);
       shield.position.set(p.x, y + 0.54, p.z);
@@ -198,6 +278,17 @@ export function fieldFx(stage, world, models) {
       wave.position.set(x, world.ground({ x, z }) + 0.27, z);
       wave.rotation.y = -angle;
       wave.scale.setScalar(blastReach * (1 - 1.6 * mort.power));
+      const attr = fan.geometry.attributes.position;
+      const s = Math.sin(angle),
+        c = Math.cos(angle),
+        r = wave.scale.x;
+      for (let i = 0; i < attr.count; i++) {
+        const u = attr.getX(i) * r,
+          v = attr.getY(i) * r;
+        const h = world.ground({ x: x + c * u + s * v, z: z + s * u - c * v });
+        attr.setZ(i, (h + 0.27 - wave.position.y) / r);
+      }
+      attr.needsUpdate = true;
       fan.material.opacity = mort.power * 1.7;
     }
     cracks.visible = field.event?.name === 'Meteor shower';
@@ -211,7 +302,11 @@ export function fieldFx(stage, world, models) {
         crack.visible = age >= -warningMs && age < eruptionMs;
         if (!crack.visible) return;
         crack.material.color.setHex(age < 0 && Math.floor(age / 125) % 2 ? 0x123360 : 0xaaffff);
-        crack.scale.y = age < 0 ? 0.06 : 1.4 * Math.sin((age / eruptionMs) * Math.PI);
+        const height = age < 0 ? 0.06 : 1.4 * Math.sin((age / eruptionMs) * Math.PI);
+        for (const shard of crack.children) {
+          shard.scale.y = height;
+          shard.position.y = world.ground(shard.position) + height / 2;
+        }
       });
     }
   };

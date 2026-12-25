@@ -25,7 +25,7 @@ import {
   flow,
   bake,
 } from './shapes.js';
-import { arches, bridges, firs, props, paths, terrain } from './terrain.js';
+import { arches, bridges, firs, props, paths, terrain, spread, elevation, deckHeight } from './terrain.js';
 import { glow, canvasTex } from './effects.js';
 import texUrl from './art/basin.webp';
 export function makeFjord(scene, engine) {
@@ -45,7 +45,7 @@ export function makeFjord(scene, engine) {
   sun.position.set(-18, 18, -28.5);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1536, 1536);
-  Object.assign(sun.shadow.camera, { left: -30, right: 30, bottom: -25, top: 25, near: 0.1, far: 80 });
+  Object.assign(sun.shadow.camera, { left: -36, right: 36, bottom: -28, top: 28, near: 0.1, far: 80 });
   sun.shadow.autoUpdate = false;
   sun.shadow.needsUpdate = true;
   sun.shadow.normalBias = 0.022;
@@ -123,7 +123,7 @@ export function makeFjord(scene, engine) {
   }
   for (let j = 0; j < 40; j++) {
     let a = (j * TAU) / 40,
-      r = range(49, 69);
+      r = range(56, 76);
     peak(cos(a) * r, sin(a) * r, range(10, 24), range(8, 23));
   }
   let artSeed = 3953;
@@ -299,7 +299,7 @@ export function makeFjord(scene, engine) {
   }
   for (let i = 0; i < 26; i++) {
     let a = (i / 26) * TAU;
-    let r = range(34, 39);
+    let r = range(41, 46);
     bank(cos(a) * r, sin(a) * r, range(4.1, 7), range(1.3, 5.7), 0);
   }
   function hall(x, y, z, k) {
@@ -331,10 +331,21 @@ export function makeFjord(scene, engine) {
     box(h, wood, 0, 1.08, 2.32, 0.12, 2.1, 0.08);
     box(h, brass, 0, 2.7, 2.25, 0.49, 0.49, 0.12).rotation.z = PI / 4;
   }
-  function gate({ x, z, scale }) {
-    let g = group(env, x, 0.095, z);
+  function gate({ x, z, scale, yaw }) {
+    const y = elevation(x, z) + 0.095;
+    let g = group(env, x, y, z);
+    g.rotation.y = yaw;
     g.scale.setScalar(scale);
-    glow(stage, x, 0.095 + scale * 5.39, z + 0.4 * scale, scale * 2.7, 0x5bfffb, 0.58);
+    box(g, slate, 0, -0.12, 0, 7.48, 0.27, 3.58);
+    glow(
+      stage,
+      x + Math.sin(yaw) * scale * 0.4,
+      y + scale * 5.39,
+      z + Math.cos(yaw) * 0.4 * scale,
+      scale * 2.7,
+      0x5bfffb,
+      0.58,
+    );
     carvings(g);
     for (let i = 0; i < 4; i++)
       box(g, i === 3 ? blueIce : slate, 0, 0.095 + i * 0.11, 0, 7.5 - i * 0.38, 0.17, 3.6 - i * 0.52);
@@ -404,7 +415,7 @@ export function makeFjord(scene, engine) {
     if (p.kind === 'spire') rune(p.x, p.z, 0.49, Math.atan2(-p.x, -p.z));
     if (p.kind === 'hall') {
       hall(p.x, ground(p) - 0.045, p.z, p.width / 6);
-      glow(stage, p.x, 0.67, p.z - Math.sign(p.z) * 1.04, 1.6, 0xff8421, 0.55);
+      glow(stage, p.x, ground(p) + 0.67, p.z - Math.sign(p.z) * 0.74, 1.6, 0xff8421, 0.55);
     }
   }
   // Batch static props by shared geometry + material, and combine the unique faces.
@@ -440,17 +451,26 @@ export function makeFjord(scene, engine) {
   const outline = (path) => path.map((p) => new T.Vector2(p.x, -p.z));
   const plate = new T.Shape(outline(paths[0]));
   for (const path of paths.slice(1, 3)) plate.holes.push(new T.Path(outline(path)));
-  const shelf = (shape, base, height, color) => {
+  const shelf = (shape, base, height, color, lift = false) => {
     const geo = new T.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false });
-    mesh(env, geo.rotateX(-PI / 2), color, 0, base, 0);
+    geo.rotateX(-PI / 2);
+    if (lift) {
+      const pos = geo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i);
+        if (y > 0.001 || base > 0) pos.setY(i, y + elevation(pos.getX(i), pos.getZ(i)));
+      }
+      geo.computeVertexNormals();
+    }
+    mesh(env, geo, color, 0, base, 0);
   };
   shelf(plate, -0.86, 0.77, 0x34748b);
   for (const [i, path] of paths.entries()) {
     const ridge = i >= 3;
     if (ridge) {
       const shape = new T.Shape(outline(path));
-      shelf(shape, -0.45, 1.51, 0x34748b);
-      shelf(shape, 1.06, 0.16, snow);
+      shelf(shape, -0.45, 1.51, 0x34748b, true);
+      shelf(shape, 1.06, 0.16, snow, true);
     }
     for (let j = 0; j < path.length; j++) {
       const a = path[j],
@@ -464,7 +484,7 @@ export function makeFjord(scene, engine) {
           bridges.some((b) => Math.abs(x - b.x) < b.width / 2 + 0.1 && Math.abs(z - b.z) < b.depth / 2 + 0.1)
         )
           continue;
-        const top = ridge ? roll(0.97, 1.24) : roll(0.04, 0.19);
+        const top = elevation(x, z) + (ridge ? roll(0.97, 1.24) : roll(0.04, 0.19));
         const radius = roll(0.16, 0.28);
         rock(
           env,
@@ -481,32 +501,30 @@ export function makeFjord(scene, engine) {
       }
     }
   }
-  for (const p of firs) pine(env, p.x, 1.16, p.z, roll(1.65, 3.15));
+  for (const p of firs) pine(env, p.x, elevation(p.x, p.z) + 0.98, p.z, roll(1.65, 3.15));
   for (const b of bridges) {
     const deck = group(env, b.x, 0, b.z);
     const span = max(b.width, b.depth),
       width = min(b.width, b.depth);
     if (b.width > b.depth) deck.rotation.y = PI / 2;
     const count = Math.ceil(span / 0.23);
-    for (let i = 0; i < count; i++)
-      box(
-        deck,
-        i % 3 ? wood : 0x964630,
-        0,
-        0.14,
-        span * ((i + 0.5) / count - 0.5),
-        width,
-        0.14,
-        span / count - 0.007,
-      );
+    for (let i = 0; i < count; i++) {
+      const z = span * ((i + 0.5) / count - 0.5),
+        dz = span / count;
+      const y = deckHeight(b, z);
+      const tilt = Math.atan2(deckHeight(b, z - dz / 2) - deckHeight(b, z + dz / 2), dz);
+      box(deck, i % 3 ? wood : 0x964630, 0, y - 0.07, z, width, 0.14, dz - 0.004).rotation.x = tilt;
+      for (const sign of [-1, 1])
+        box(deck, night, sign * (width / 2 - 0.08), y - 0.24, z, 0.14, 0.27, dz + 0.025).rotation.x = tilt;
+    }
     for (const sign of [-1, 1]) {
-      box(deck, night, sign * (width / 2 - 0.06), 0, 0, 0.14, 0.27, span);
       for (let j = -1; j <= 1; j++) {
         const x = sign * (width / 2 + 0.05),
           z = j * span * 0.46;
-        rod(deck, wood, [x, -0.8, z], [x, 0.54, z], 0.095, 0.082, 7);
-        rock(deck, snow, x, 0.54, z, 0.106, 0.07, 0.106);
-        rod(deck, brass, [x, 0.34, z], [x, 0.4, z], 0.098);
+        const top = deckHeight(b, z) + 0.33;
+        rod(deck, wood, [x, -0.8, z], [x, top, z], 0.095, 0.082, 7);
+        rock(deck, snow, x, top, z, 0.106, 0.07, 0.106);
+        rod(deck, brass, [x, top - 0.2, z], [x, top - 0.14, z], 0.098);
       }
     }
   }
@@ -515,7 +533,7 @@ export function makeFjord(scene, engine) {
     [24.7, 3.2, -0.43],
     [26.7, -1.7, 0.25],
   ]) {
-    const ship = group(env, x, -0.51, z);
+    const ship = group(env, x * spread, -0.51, z * spread);
     ship.rotation.y = rot;
     flow(
       ship,
@@ -681,11 +699,18 @@ export function makeFjord(scene, engine) {
     #include <opaque_fragment>`,
       );
   };
-  const sheetGeo = new T.ShapeGeometry(plate);
-  const uv = sheetGeo.attributes.uv;
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5 + uv.getX(i) / 28, 0.5 + uv.getY(i) / 28);
+  const sheetGeo = new T.BufferGeometry();
+  const bed = field.bed;
+  const uv = new Float32Array((bed.length / 3) * 2);
+  for (let i = 0; i < bed.length / 3; i++) {
+    uv[i * 2] = 0.5 + bed[i * 3] / (28 * spread);
+    uv[i * 2 + 1] = 0.5 - bed[i * 3 + 2] / (28 * spread);
+  }
+  sheetGeo.setAttribute('position', new T.BufferAttribute(bed, 3));
+  sheetGeo.setAttribute('uv', new T.BufferAttribute(uv, 2));
+  sheetGeo.setIndex(surface.index);
+  sheetGeo.computeVertexNormals();
   const floor = mesh(scene, sheetGeo, ice);
-  floor.rotation.x = -PI / 2;
   floor.castShadow = false;
   const base = mesh(
     scene,

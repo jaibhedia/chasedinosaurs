@@ -2,7 +2,7 @@ import { T, range, PI, sin, cos, group, lit, mesh } from './shapes.js';
 import { blur, glow, canvasTex } from './effects.js';
 
 // A short, bounded trail in world space. Only stamp on a new footfall.
-export function footprints(stage, ground) {
+export function footprints(stage, ground, icy) {
   const print = canvasTex((ctx) => {
     ctx.fillStyle = 'white';
     for (let toe = -1; toe <= 1; toe++) {
@@ -41,7 +41,7 @@ export function footprints(stage, ground) {
       .normalize();
     mark.quaternion.setFromUnitVectors(up, normal);
     mark.rotateY(-angle);
-    mark.material.color.setHex(y === 0 ? 0xc4f6ff : 0x31628a);
+    mark.material.color.setHex(icy({ x, z }) ? 0xc4f6ff : 0x31628a);
     mark.userData.start = time;
     mark.visible = true;
   }

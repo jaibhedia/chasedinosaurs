@@ -6,7 +6,8 @@ import { makeGrade } from './grade.js';
 import { controls } from './controls.js';
 import { rig } from './stride.js';
 import { arena, newRound, tick, duration, modelScale } from './match.js';
-import { gates, bridges } from './terrain.js';
+import { gates, bridges, bounds, spread } from './terrain.js';
+import { exitTime } from './powers.js';
 import { items } from '../server/src/plains';
 import { fieldFx } from './fieldFx.js';
 
@@ -18,7 +19,7 @@ const coarse = matchMedia('(pointer:coarse)').matches;
 const perf = new URLSearchParams(location.search).has('stats');
 const goal = 'Keep the golden egg longer than Mort in 45 seconds. Bump him to steal it back.';
 const clock = (t) => `0:${String(Math.ceil(t)).padStart(2, '0')}`;
-const radarScale = 5.18;
+const radarScale = 5.18 / spread;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const powerLabel = document.querySelector('#power span'),
   itemLabel = document.querySelector('#item span');
@@ -39,10 +40,10 @@ function chart(world) {
   ctx.stroke();
   ctx.clip('evenodd');
   ctx.fillStyle = '#91b9c5';
-  ctx.fillRect(-27, -17, 54, 34);
+  ctx.fillRect(-bounds.x, -bounds.z, bounds.x * 2, bounds.z * 2);
   ctx.fillStyle = '#297694';
-  for (let x = -25; x < 25; x += 0.25)
-    for (let z = -16; z < 16; z += 0.25) if (world.ground({ x, z }) === 0) ctx.fillRect(x, z, 0.31, 0.31);
+  for (let x = -bounds.x; x < bounds.x; x += 0.25)
+    for (let z = -bounds.z; z < bounds.z; z += 0.25) if (world.icy({ x, z })) ctx.fillRect(x, z, 0.31, 0.31);
   ctx.fillStyle = '#cd9556';
   for (const b of bridges) ctx.fillRect(b.x - b.width / 2, b.z - b.depth / 2, b.width, b.depth);
   return tile;
@@ -126,7 +127,7 @@ async function start() {
   const models = await Promise.all([runner(stage, false), runner(stage, true)]);
   const arms = forearms(camera);
   scene.add(camera);
-  const tracks = footprints(stage, world.ground);
+  const tracks = footprints(stage, world.ground, world.icy);
   const poses = models.map((model, i) => rig(model, i === 1, world.ground, tracks.stamp));
   const { egg, gem, flakes } = makeEffects(stage);
   const updateField = fieldFx(stage, world, models);
@@ -139,7 +140,9 @@ async function start() {
     state = 'ready',
     last = 0;
   const lead = new T.Vector2();
-  let cameraGround = world.ground(game.players[0]);
+  let cameraGround = world.ground(game.players[0]),
+    grade = 0;
+  const crossing = $('crossing');
   let frames = 0,
     since = 0,
     slow = 0,
@@ -172,6 +175,12 @@ async function start() {
       m.g.position.set(actor.x, y, actor.z);
       m.g.rotation.y = -actor.angle;
       const step = poses[i](actor, dt, time);
+      const pulse = actor.entering ? 1 - actor.entering : actor.warp / exitTime;
+      if (!reduced.matches) {
+        m.g.scale.setScalar(modelScale * (1 - 0.77 * pulse * pulse));
+        m.g.position.y += 0.48 * pulse * pulse;
+      } else m.g.scale.setScalar(modelScale);
+      if (!i) crossing.style.opacity = String(pulse * (reduced.matches ? 0.25 : 0.83));
       if (!i) gait = step;
     }
     tracks.fade(time);
@@ -181,7 +190,7 @@ async function start() {
       egg.position.set(owner.x, world.ground(owner) + 3.85 * modelScale, owner.z);
       egg.scale.setScalar(0.34);
     } else {
-      egg.position.set(game.egg.x, 0, game.egg.z);
+      egg.position.set(game.egg.x, world.ground(game.egg), game.egg.z);
       egg.scale.setScalar(0.72);
     }
     gem.position.y = 0.95 + 0.09 * Math.sin(time * 4);
@@ -191,11 +200,13 @@ async function start() {
       c = Math.cos(input.yaw),
       height = world.ground(p);
     const portrait = camera.aspect < 1.16;
-    const fov = (input.first ? 76 : portrait ? 74 : 56) + (p.boost ? 3 : 0);
+    const fov = (input.first ? 76 : portrait ? 74 : 56) + (p.boost && !reduced.matches ? 3 : 0);
     camera.fov += dt ? (fov - camera.fov) * (1 - Math.exp(-dt * 9)) : fov - camera.fov;
     camera.updateProjectionMatrix();
     const fp = input.first;
-    let pitch = input.pitch + (fp ? 0.125 : 0.56),
+    const ahead = world.ground({ x: p.x + s * 2, z: p.z - c * 2 });
+    grade += (T.MathUtils.clamp((ahead - height) / 2, -0.32, 0.32) - grade) * (1 - Math.exp(-dt * 7));
+    let pitch = input.pitch + (fp ? 0.125 : 0.56) - grade * (fp ? 0.51 : 0.29),
       roll = 0;
     cameraGround += (height - cameraGround) * (1 - Math.exp(-dt * 18));
     if (fp) {
@@ -211,22 +222,26 @@ async function start() {
         p.z - c * 0.14 + s * sway * 0.032,
       );
     } else {
-      // Follow immediately. Only the short look-ahead and terrain height ease.
+      // Let the player feel the plant and shoulder shift without steering
+      // the view or moving the actual contact outline off the input line.
       const blend = 1 - Math.exp(-dt * 9);
-      lead.x += (p.vx * 0.068 - lead.x) * blend;
-      lead.y += (p.vz * 0.068 - lead.y) * blend;
+      lead.x += (p.vx * 0.043 - lead.x) * blend;
+      lead.y += (p.vz * 0.043 - lead.y) * blend;
+      const weight = reduced.matches ? 0 : gait.weight;
+      const dip = reduced.matches ? 0 : gait.amount * gait.beat * 0.038 + gait.launch * 0.085;
+      roll = weight * 0.005;
       const distance = portrait ? 7.65 : 6.85;
       const elevation = pitch + 0.16;
       const arm = distance * Math.cos(elevation);
       camera.position.set(
-        p.x - s * arm + lead.x,
-        cameraGround + 0.46 + distance * Math.sin(elevation),
-        p.z + c * arm + lead.y,
+        p.x - s * arm + lead.x - c * weight * 0.063,
+        cameraGround + 0.46 + distance * Math.sin(elevation) - dip,
+        p.z + c * arm + lead.y - s * weight * 0.063,
       );
     }
     if (!reduced.matches && p.knock) pitch += Math.sin(time * 72) * p.knock * 0.12;
     camera.rotation.set(-pitch, -input.yaw, roll, 'YXZ');
-    updateField(game, camera);
+    updateField(game, camera, reduced.matches);
     models[0].g.visible = !fp;
     arms.forEach((arm, i) => {
       const side = i ? 1 : -1;
@@ -250,7 +265,7 @@ async function start() {
     if (reflected < 0 || now - reflected > 80) {
       reflected = now;
       mirror.copy(camera, false);
-      mirror.position.y *= -1;
+      mirror.position.y = 2 * cameraGround - camera.position.y;
       const v = camera.getWorldDirection(new T.Vector3());
       v.y *= -1;
       mirror.up.set(0, -1, 0);
@@ -297,6 +312,7 @@ async function start() {
       input.pitch = 0;
       lead.set(0, 0);
       cameraGround = world.ground(game.players[0]);
+      grade = 0;
       reflected = -1;
     }
     state = 'playing';
@@ -315,7 +331,17 @@ async function start() {
     // Consume the entire frame, avoiding alternating one- and two-tick
     // camera jumps when a 60 Hz display samples a 90 Hz simulation.
     const steps = Math.ceil(dt / step);
-    for (let i = 0; i < steps; i++) tick(game, world, input.command(dt / steps), dt / steps);
+    for (let i = 0; i < steps; i++) {
+      tick(game, world, input.command(dt / steps), dt / steps);
+      const player = game.players[0];
+      if (player.gateTurn) {
+        input.yaw += player.gateTurn;
+        lead.set(0, 0);
+        grade = 0;
+        cameraGround = world.ground(player);
+        reflected = -1;
+      }
+    }
     draw(dt, now);
     frames++;
     if (perf) performance.mark('amber-frame');

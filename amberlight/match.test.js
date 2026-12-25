@@ -7,7 +7,7 @@ import { contact } from './contact.js';
 
 const dt = 1 / 90;
 const idle = { x: 0, z: 0 };
-const ice = { banks: [], trees: [], posts: [], ground: () => 0 };
+const ice = { banks: [], trees: [], posts: [], ground: () => 0, icy: () => true };
 const field = terrain();
 const { ground } = field;
 
@@ -21,7 +21,7 @@ test('a direct run wins the pickup, Mort pursues, scores and stops at the buzzer
   assert.equal(game.time, 0);
   const [doux, mort] = game.players;
   assert.ok(doux.score > 1 && mort.score > 1);
-  assert.ok(Math.abs(doux.score + mort.score - (duration - 1.16)) < 0.1);
+  assert.ok(Math.abs(doux.score + mort.score - (duration - 1.45)) < 0.1);
   const finished = structuredClone(game);
   tick(game, world, forward, dt);
   assert.deepEqual(structuredClone(game), finished);
@@ -46,7 +46,7 @@ test('a blocked line of sight routes around a pillar and sprint cannot tunnel th
 test('releasing movement carries a runner farther on ice than on snow', () => {
   function glide(z) {
     const game = newRound();
-    const world = arena({ ...ice, ground });
+    const world = arena(field);
     const player = game.players[0];
     player.vx = 5;
     player.z = z;
@@ -60,7 +60,7 @@ test('releasing movement carries a runner farther on ice than on snow', () => {
 
 test('snow matches Doux’s 2D pace, reverses quickly and stops within a foot length', () => {
   const game = newRound(),
-    world = arena({ ...ice, ground });
+    world = arena({ ...ice, icy: () => false });
   const [p] = game.players;
   for (let i = 0; i < 45; i++) tick(game, world, { x: 1, z: 0 }, dt);
   assert.ok(Math.abs(p.vx * pixelsPerUnit - 504) < 1);
@@ -86,13 +86,14 @@ test('Mort can tag a sprinting carrier pinned between the north bank and boundar
   const world = arena({
     ...ice,
     ground,
+    icy: field.icy,
     banks: [
       { x: 13, z: -13, r: 5.123 },
       { x: 3.9, z: -19, r: 4.251 },
     ],
   });
   const forward = { x: Math.sin(0.37), z: -Math.cos(0.37), sprint: true };
-  for (let i = 0; i < 120; i++) tick(game, world, forward, 1 / 120);
+  for (let i = 0; i < 156; i++) tick(game, world, forward, 1 / 120);
   assert.equal(game.owner, 0);
   for (let i = 0; i < 720; i++) tick(game, world, forward, 1 / 120);
   assert.equal(game.owner, 1);
@@ -157,6 +158,7 @@ test('the full Fjord connects both grippy bridge lanes, gates and all pickup sit
       for (let t = -half + 0.01; t < half; t += 0.1) {
         const p = { x: b.x + (horizontal ? t : lane), z: b.z + (horizontal ? lane : t) };
         assert.ok(ground(p) > 0);
+        assert.ok(!field.icy(p));
         assert.ok(field.edge(p.x, p.z).distance > radius);
         assert.ok(field.walls.every((w) => Math.hypot(w.x - p.x, w.z - p.z) > w.r + radius));
       }
@@ -179,10 +181,59 @@ test('crossing a portal does not add a huge stride or bounce back on cooldown ex
     [p] = game.players;
   Object.assign(p, gates[0]);
   game.think = 10;
+  for (let i = 0; i < 9; i++) tick(game, world, idle, dt);
+  assert.ok(p.entering > 0 && p.entering < 1);
+  assert.equal(p.x, gates[0].x);
+  for (let i = 0; i < 12; i++) tick(game, world, idle, dt);
+  assert.ok(p.warp > 0 && !p.entering);
+  assert.equal(p.x, gates[1].x);
   for (let i = 0; i < 230; i++) tick(game, world, idle, dt);
   assert.equal(p.x, gates[1].x);
   assert.equal(p.z, gates[1].z);
   assert.equal(p.phase, 0);
+});
+
+test('both angled portals carry momentum through the opening, and cancel if an exit becomes occupied', () => {
+  const world = arena(field);
+  for (const [index, g] of gates.entries()) {
+    const game = newRound(12),
+      [d, m] = game.players;
+    game.think = 10;
+    const exit = gates[1 - index];
+    const x = -Math.sin(g.yaw),
+      z = -Math.cos(g.yaw);
+    Object.assign(d, { x: g.x - 1.3 * x, z: g.z - 1.3 * z, angle: -g.yaw });
+    for (let i = 0; i < 50 && !d.warp; i++) tick(game, world, { x, z }, dt);
+    assert.ok(d.warp > 0);
+    assert.ok(Math.abs(d.vx * Math.cos(exit.yaw) - d.vz * Math.sin(exit.yaw)) < 1e-5);
+    assert.ok(Math.hypot(d.vx, d.vz) > 4);
+    assert.equal(d.speed, 0);
+    Object.assign(d, { x: g.x, z: g.z, vx: 0, vz: 0, exit: -1, warp: 0 });
+    game.field.state.gateUntil = 0;
+    tick(game, world, idle, dt);
+    assert.ok(d.entering > 0);
+    Object.assign(m, { x: exit.x, z: exit.z });
+    for (let i = 0; i < 25; i++) tick(game, world, idle, dt);
+    assert.equal(d.x, g.x);
+    assert.equal(d.warp, 0);
+  }
+});
+
+test('the starting descent has elevated ice, a low fossil basin and a downhill speed advantage', () => {
+  const world = arena(field),
+    [p] = newRound(12).players;
+  assert.ok(ground(p) - ground({ x: 0, z: 0 }) > 1.5);
+  const slope = { x: p.x * 0.72, z: p.z * 0.72 };
+  assert.ok(ground(slope) > 0.6 && world.icy(slope));
+  function pace(direction) {
+    const game = newRound(12),
+      [d] = game.players;
+    Object.assign(d, slope);
+    for (let i = 0; i < 10; i++)
+      tick(game, world, { x: direction * Math.sin(0.37), z: -direction * Math.cos(0.37) }, dt);
+    return d.speed;
+  }
+  assert.ok(pace(1) > pace(-1));
 });
 
 test('Super Speed lengthens the stride, respects cooldown and works without stamina', () => {

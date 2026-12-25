@@ -10,10 +10,12 @@ import {
   gateReach,
 } from '../server/src/plains';
 import { caughtInIce, freezeMs, planIcequake } from '../src/scene/icequake';
-import { edge, gates, local, pixels, pixelsPerUnit, portals } from './terrain.js';
+import { edge, gates, local, pixels, pixelsPerUnit, portals, survey } from './terrain.js';
 import { contact } from './contact.js';
 
 export const blastReach = 260 / pixelsPerUnit;
+export const entryTime = 0.18,
+  exitTime = 0.38;
 export function fieldState(seed) {
   const { points, schedule } = planPlains(seed, false, ONLINE_SIZE.w, ONLINE_SIZE.h);
   const faults = schedule.some((e) => e.name === 'Meteor shower')
@@ -49,6 +51,8 @@ export function actions() {
     dashZ: 0,
     dashLeft: 0,
     warp: 0,
+    entering: 0,
+    gateTurn: 0,
     exit: -1,
   };
 }
@@ -84,7 +88,7 @@ export function usePowers(round, world, commands, dt) {
       event?.name === 'Meteor shower' &&
       p.active !== 'shell' &&
       !p.freeze &&
-      world.ground(p) === 0 &&
+      world.icy(p) &&
       field.faults.some((f) => caughtInIce(f, event.age, pos))
     )
       p.freeze = freezeMs / 1000;
@@ -123,27 +127,56 @@ export function usePowers(round, world, commands, dt) {
 
 export function crossGate(round, world) {
   const { field, players } = round;
+  const reach = gateReach(false) / survey;
   for (const [i, p] of players.entries()) {
-    if (
-      p.exit >= 0 &&
-      Math.hypot(gates[p.exit].x - p.x, gates[p.exit].z - p.z) > gateReach(false) / pixelsPerUnit + 0.07
-    )
-      p.exit = -1;
-    if (p.freeze || p.exit >= 0 || field.elapsed < field.state.gateUntil) continue;
-    for (let j = 0; j < gates.length; j++) {
-      if (Math.hypot(gates[j].x - p.x, gates[j].z - p.z) > gateReach(false) / pixelsPerUnit) continue;
-      const exit = gates[1 - j];
-      if (contact({ ...p, ...exit }, players[1 - i]).gap < 0.1) continue;
-      if (!enterGate(field.state, portals, j, pixels(p), field.elapsed)) continue;
+    p.gateTurn = 0;
+    if (p.exit >= 0 && Math.hypot(gates[p.exit].x - p.x, gates[p.exit].z - p.z) > reach + 0.07) p.exit = -1;
+    if (p.entering) {
+      const { start, index } = field.transfer;
+      const progress = (field.elapsed - start) / (entryTime * 1000);
+      p.entering = Math.max(0, 1 - progress);
+      if (p.entering) continue;
+      const exit = gates[1 - index];
+      // Turn through the smaller angle between the two arch planes. Rotate
+      // momentum, body and view together so holding forward still works.
+      const delta = gates[index].yaw - exit.yaw;
+      const turn = Math.atan(Math.tan(delta));
+      const landing = { ...p, ...exit, angle: p.angle + turn };
+      if (
+        p.freeze ||
+        contact(landing, players[1 - i]).gap < 0.1 ||
+        !enterGate(field.state, portals, index, pixels(p), field.elapsed)
+      ) {
+        field.transfer = null;
+        p.exit = index;
+        continue;
+      }
+      p.gateTurn = turn;
+      p.angle = p.oldAngle = landing.angle;
+      const c = Math.cos(turn),
+        s = Math.sin(turn);
+      const { vx, vz } = p;
+      p.vx = c * vx - s * vz;
+      p.vz = s * vx + c * vz;
       p.oldX = p.x = exit.x;
       p.oldZ = p.z = exit.z;
       world.resolve(p);
-      p.warp = 0.4;
-      p.exit = 1 - j;
-      p.dashLeft = 0;
+      p.warp = exitTime;
+      p.exit = 1 - index;
       round.think = 0;
       round.escape = null;
-      return;
+      round.waypoint = null;
+      continue;
+    }
+    if (p.freeze || p.exit >= 0 || field.elapsed < field.state.gateUntil || players[1 - i].entering) continue;
+    for (let j = 0; j < gates.length; j++) {
+      if (Math.hypot(gates[j].x - p.x, gates[j].z - p.z) > reach) continue;
+      const exit = gates[1 - j];
+      if (contact({ ...p, ...exit }, players[1 - i]).gap < 0.1) continue;
+      field.transfer = { index: j, start: field.elapsed };
+      p.entering = 1;
+      p.dashLeft = 0;
+      break;
     }
   }
 }

@@ -28,6 +28,12 @@ body {
   pointer-events: none;
   text-shadow: 0 2px 5px #082734;
 }
+#crossing {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: radial-gradient(ellipse, #eeffff22 12%, #70fffb88 57%, #d4ffff 85%);
+}
 button,
 #stick {
   pointer-events: auto;
