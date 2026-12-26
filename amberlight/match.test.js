@@ -21,13 +21,13 @@ test('a direct run wins the pickup, Mort pursues, scores and stops at the buzzer
   assert.equal(game.time, 0);
   const [doux, mort] = game.players;
   assert.ok(doux.score > 1 && mort.score > 1);
-  assert.ok(Math.abs(doux.score + mort.score - (duration - 1.45)) < 0.1);
+  assert.ok(Math.abs(doux.score + mort.score - (duration - 1.51)) < 0.1);
   const finished = structuredClone(game);
   tick(game, world, forward, dt);
   assert.deepEqual(structuredClone(game), finished);
 });
 
-test('a blocked line of sight routes around a pillar and sprint cannot tunnel through it', () => {
+test('a blocked line of sight routes around a pillar and a gallop cannot tunnel through it', () => {
   const post = { x: 0, z: 0, r: 1.1 };
   const world = arena({ ...ice, posts: [post] });
   const game = newRound();
@@ -38,7 +38,7 @@ test('a blocked line of sight routes around a pillar and sprint cannot tunnel th
   assert.notEqual(via.x, 0);
   assert.equal(world.clearance(p, via, radius), 1);
   for (let i = 0; i < 90; i++) {
-    tick(game, world, { x: 0, z: -1, sprint: true }, dt);
+    tick(game, world, { x: 0, z: -1 }, dt);
     assert.ok(p.z >= post.r + radius - 1e-6);
   }
 });
@@ -55,33 +55,34 @@ test('releasing movement carries a runner farther on ice than on snow', () => {
     return player.x - start;
   }
   assert.ok(glide(0) > 0.9);
-  assert.ok(glide(9) < 0.13);
+  assert.ok(glide(12) < 0.13);
 });
 
-test('snow matches Doux’s 2D pace, reverses quickly and stops within a foot length', () => {
+test('snow defaults to a gallop, reverses quickly and stops within a foot length', () => {
   const game = newRound(),
     world = arena({ ...ice, icy: () => false });
   const [p] = game.players;
   for (let i = 0; i < 45; i++) tick(game, world, { x: 1, z: 0 }, dt);
-  assert.ok(Math.abs(p.vx * pixelsPerUnit - 504) < 1);
+  assert.ok(Math.abs(p.vx * pixelsPerUnit - 504 * 1.32) < 1);
   for (let i = 0; i < 5; i++) tick(game, world, { x: -1, z: 0 }, dt);
   assert.ok(p.vx * pixelsPerUnit < -460);
   const x = p.x;
   for (let i = 0; i < 12; i++) tick(game, world, idle, dt);
-  assert.ok(x - p.x < 0.11);
+  assert.ok(x - p.x < 0.14);
   assert.equal(p.speed, 0);
 });
 
-test('sprint taps cannot stack speed on ice', () => {
+test('a sustained gallop keeps the same pace and drive on ice', () => {
   const game = newRound(),
     world = arena(ice);
-  for (let i = 0; i < 100; i++) {
-    tick(game, world, { x: 1, z: 0, sprint: i % 2 === 0 }, dt);
-    assert.ok(game.players[0].speed * pixelsPerUnit <= 504 * 1.3 * 1.32 + 0.01);
+  for (let i = 0; i < 400; i++) {
+    tick(game, world, { x: 1, z: 0 }, dt);
+    if (i > 70) assert.ok(Math.abs(game.players[0].speed * pixelsPerUnit - 504 * 1.3 * 1.32) < 0.1);
   }
+  assert.ok(game.players[0].effort > 0.99);
 });
 
-test('Mort can tag a sprinting carrier pinned between the north bank and boundary', () => {
+test('Mort can grab a galloping carrier pinned between the north bank and boundary', () => {
   const game = newRound();
   const world = arena({
     ...ice,
@@ -92,21 +93,21 @@ test('Mort can tag a sprinting carrier pinned between the north bank and boundar
       { x: 3.9, z: -19, r: 4.251 },
     ],
   });
-  const forward = { x: Math.sin(0.37), z: -Math.cos(0.37), sprint: true };
-  for (let i = 0; i < 156; i++) tick(game, world, forward, 1 / 120);
+  const forward = { x: Math.sin(0.37), z: -Math.cos(0.37) };
+  for (let i = 0; i < 200; i++) tick(game, world, forward, 1 / 120);
   assert.equal(game.owner, 0);
   for (let i = 0; i < 720; i++) tick(game, world, forward, 1 / 120);
   assert.equal(game.owner, 1);
 });
 
-test('a sprint stops nose to nose, even while the egg is protected', () => {
+test('a gallop stops nose to nose, even while the egg is protected', () => {
   const game = newRound(),
     world = arena(ice);
   const [doux, mort] = game.players;
   Object.assign(doux, { x: 0, z: 3, angle: 0 });
   Object.assign(mort, { x: 0, z: 0, angle: Math.PI, cooldown: 7 });
   Object.assign(game, { think: 10, owner: 1, lock: 2 });
-  const rush = { x: 0, z: -1, sprint: true };
+  const rush = { x: 0, z: -1 };
   for (let i = 0; i < 90; i++) {
     tick(game, world, rush, dt);
     assert.ok(doux.z > 2.2 && Math.abs(mort.z) < 1e-6);
@@ -117,21 +118,86 @@ test('a sprint stops nose to nose, even while the egg is protected', () => {
   assert.ok(doux.vz > 0);
 });
 
-test('a broadside tag transfers at the flank, then requires a clean break to tag back', () => {
-  const game = newRound(),
+test('bumping a flank only blocks, a deliberate grab takes time and starts protection', () => {
+  const game = newRound(12),
     world = arena(ice);
   const [doux, mort] = game.players;
   Object.assign(doux, { x: 0, z: 1.46, angle: 0, vz: -6 });
   Object.assign(mort, { x: 0, z: 0, angle: Math.PI / 2 });
-  Object.assign(game, { think: 10, owner: 1, separated: true });
+  Object.assign(game, { think: 10, owner: 1 });
   tick(game, world, { x: 0, z: -1 }, dt);
-  assert.equal(game.owner, 0);
+  assert.equal(game.owner, 1);
   assert.ok(doux.z > 1.4);
   assert.ok(Math.abs(contact(doux, mort).gap) < 1e-6);
-  game.think = 10;
-  mort.vz = 0;
-  for (let i = 0; i < 200; i++) tick(game, world, { x: 0, z: -1 }, dt);
+  assert.ok(game.canGrab);
+  tick(game, world, { ...idle, grab: true }, dt);
+  for (let i = 0; i < 27; i++) tick(game, world, idle, dt);
+  assert.equal(game.owner, 1);
+  for (let i = 0; i < 4; i++) tick(game, world, idle, dt);
   assert.equal(game.owner, 0);
+  assert.ok(game.lock > 1.5);
+});
+
+function pursuit(offsetX = 0, offsetZ = 2) {
+  const game = newRound(12);
+  Object.assign(game, { think: 10, owner: 0 });
+  Object.assign(game.players[0], { x: 0, z: 0, angle: 0 });
+  Object.assign(game.players[1], { x: offsetX, z: offsetZ, angle: 0, cooldown: 9 });
+  return game;
+}
+
+test('a timed save keeps the egg and deflects Mort, an early or late tap fails', () => {
+  const world = arena(ice);
+  for (const tap of [0, 18, 19, 38, 54]) {
+    const game = pursuit();
+    for (let i = 0; i < 62; i++) {
+      tick(game, world, { ...idle, grab: i === tap }, dt);
+      if (i === 8) assert.ok(game.near);
+    }
+    const saved = tap >= 18 && tap <= 38;
+    assert.equal(game.owner, saved ? 0 : 1);
+    assert.equal(game.duel.result, saved ? 'save' : 'taken');
+    if (saved) assert.ok(game.players[1].x > 0.08);
+  }
+});
+
+test('a wall prevents a grab and breaking range mid-swipe makes it miss', () => {
+  const game = pursuit();
+  const blocked = arena({ ...ice, posts: [{ x: 0, z: 1, r: 0.2 }] });
+  for (let i = 0; i < 70; i++) tick(game, blocked, idle, dt);
+  assert.ok(!game.near && !game.duel);
+  const world = arena(ice);
+  for (let i = 0; i < 23; i++) tick(game, world, idle, dt);
+  assert.ok(game.duel);
+  for (let i = 0; i < 32; i++) tick(game, world, { x: 0, z: -1, power: i === 0 }, dt);
+  assert.equal(game.duel.result, 'miss');
+  assert.equal(game.owner, 0);
+});
+
+test('the tail is soft; only a close rear target triggers a swipe, with brief stagger and cooldown', () => {
+  const world = arena(ice);
+  for (const [x, z] of [
+    [0, -2],
+    [2, 0],
+    [0, 3.4],
+    [0, 2],
+  ]) {
+    const game = pursuit(x, z),
+      [d, m] = game.players;
+    assert.ok(contact(d, m).gap > 0.1);
+    tick(game, world, { ...idle, tail: true }, dt);
+    if (z !== 2) {
+      assert.equal(d.tailCooldown, 0);
+      assert.equal(m.stumble, 0);
+      continue;
+    }
+    assert.equal(d.tailCooldown, 4.5);
+    assert.ok(m.stumble > 0);
+    for (let i = 0; i < 30; i++) tick(game, world, { ...idle, tail: true }, dt);
+    assert.equal(m.stumble, 0);
+    assert.ok(m.x > 0.25 && m.x < 1.2);
+    assert.ok(d.tailCooldown > 4 && d.tailCooldown < 4.2);
+  }
 });
 
 test('a pivot alongside another runner leaves room to slide without a tail launch', () => {
@@ -149,8 +215,9 @@ test('a pivot alongside another runner leaves room to slide without a tail launc
   assert.ok(doux.z < 4.5);
 });
 
-test('the full Fjord connects both grippy bridge lanes, gates and all pickup sites', () => {
+test('the full Fjord connects all four bridges, gates and pickup sites', () => {
   const world = arena(field);
+  assert.equal(bridges.length, 4);
   for (const b of bridges) {
     const horizontal = b.width > b.depth,
       half = Math.max(b.width, b.depth) / 2;
@@ -161,8 +228,14 @@ test('the full Fjord connects both grippy bridge lanes, gates and all pickup sit
         assert.ok(!field.icy(p));
         assert.ok(field.edge(p.x, p.z).distance > radius);
         assert.ok(field.walls.every((w) => Math.hypot(w.x - p.x, w.z - p.z) > w.r + radius));
+        if (b.high) {
+          const foot = { x: p.x + (horizontal ? 0.1 : 0), z: p.z + (horizontal ? 0 : 0.1) };
+          assert.ok(Math.abs(ground(foot) - ground(p)) < 0.1);
+        }
       }
     }
+    const end = { x: b.x + (horizontal ? half : 0), z: b.z + (horizontal ? 0 : half) };
+    if (b.high) assert.ok(ground(b) - ground(end) > 0.8);
   }
   for (const goal of [...bridges, ...gates, ...pickupLanes(ONLINE_SIZE.w, ONLINE_SIZE.h).flat().map(local)]) {
     let from = { x: 0, z: 0 };
@@ -212,7 +285,9 @@ test('both angled portals carry momentum through the opening, and cancel if an e
     game.field.state.gateUntil = 0;
     tick(game, world, idle, dt);
     assert.ok(d.entering > 0);
-    Object.assign(m, { x: exit.x, z: exit.z });
+    game.think = 10;
+    game.waypoint = null;
+    Object.assign(m, { x: exit.x, z: exit.z, vx: 0, vz: 0 });
     for (let i = 0; i < 25; i++) tick(game, world, idle, dt);
     assert.equal(d.x, g.x);
     assert.equal(d.warp, 0);
@@ -236,12 +311,10 @@ test('the starting descent has elevated ice, a low fossil basin and a downhill s
   assert.ok(pace(1) > pace(-1));
 });
 
-test('Super Speed lengthens the stride, respects cooldown and works without stamina', () => {
+test('Super Speed lengthens the stride and respects cooldown', () => {
   const game = newRound(12),
     world = arena(ice),
     [p] = game.players;
-  p.energy = 0;
-  p.tired = true;
   for (let i = 0; i < 60; i++) tick(game, world, { x: 1, z: 0, power: true }, dt);
   assert.ok(p.speed > 9.8 && p.speed / p.stride < 2.9);
   for (let i = 0; i < 100; i++) tick(game, world, { x: 1, z: 0, power: true }, dt);
@@ -265,7 +338,7 @@ test('Mort’s forward blast knocks back and slows; shell blocks the effect', ()
   }
 });
 
-test('feather grips ice, pepper boosts without draining sprint, and hourglass triples recharge', () => {
+test('feather grips ice, pepper boosts the gallop, and hourglass triples recharge', () => {
   const world = arena(ice);
   const choices = /** @type {const} */ (['feather', 'pepper', 'hourglass']);
   for (const item of choices) {
@@ -273,30 +346,31 @@ test('feather grips ice, pepper boosts without draining sprint, and hourglass tr
       [p] = game.players;
     game.field.state.bags[0] = { held: item, until: 0 };
     p.cooldown = 9;
-    for (let i = 0; i < 45; i++)
-      tick(game, world, { x: 1, z: 0, sprint: item === 'pepper', item: i === 0 }, dt);
+    for (let i = 0; i < 45; i++) tick(game, world, { x: 1, z: 0, item: i === 0 }, dt);
     assert.equal(p.active, item);
     assert.ok(Math.abs(p.cooldown - (item === 'hourglass' ? 7.5 : 8.5)) < 1e-6);
-    assert.equal(p.energy, 1);
-    assert.ok(Math.abs(p.speed * pixelsPerUnit - 504 * 1.3 * (item === 'pepper' ? 1.35 : 1)) < 7);
+    assert.ok(Math.abs(p.speed * pixelsPerUnit - 504 * 1.32 * 1.3 * (item === 'pepper' ? 1.32 : 1)) < 7);
     const start = p.x;
     for (let i = 0; i < 24; i++) tick(game, world, idle, dt);
     assert.equal(p.x - start < 0.2, item === 'feather');
   }
 });
 
-test('magnet can steal across a short gap but cannot bypass egg protection', () => {
+test('magnet extends deliberate grabs but cannot bypass egg protection', () => {
   const game = newRound(12),
     world = arena(ice),
     [d, m] = game.players;
-  Object.assign(game, { think: 10, owner: 1, separated: true, lock: 0.1 });
-  Object.assign(d, { x: 0, z: 1.64, angle: 0 });
+  Object.assign(game, { think: 10, owner: 1, lock: 0.1 });
+  Object.assign(d, { x: 0, z: 2.91, angle: 0 });
   Object.assign(m, { x: 0, z: 0, angle: Math.PI / 2 });
   game.field.state.bags[0] = { held: 'magnet', until: 0 };
-  tick(game, world, { ...idle, item: true }, dt);
+  tick(game, world, { ...idle, item: true, grab: true }, dt);
   assert.ok(contact(d, m).gap > 0);
   assert.equal(game.owner, 1);
   for (let i = 0; i < 10; i++) tick(game, world, idle, dt);
+  assert.ok(game.canGrab && !game.duel);
+  tick(game, world, { ...idle, grab: true }, dt);
+  for (let i = 0; i < 30; i++) tick(game, world, idle, dt);
   assert.equal(game.owner, 0);
 });
 

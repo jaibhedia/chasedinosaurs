@@ -73,7 +73,15 @@ export function usePowers(round, world, commands, dt) {
         if (collect(state, uid, j, t, pos, field.points)) break;
       }
     }
-    if (!p.freeze && (i === 1 || input.item) && consume(state, uid, t) && state.bags[uid].active === 'dash') {
+    if (
+      !p.freeze &&
+      !p.entering &&
+      !p.stumble &&
+      !p.knock &&
+      (i === 1 || input.item) &&
+      consume(state, uid, t) &&
+      state.bags[uid].active === 'dash'
+    ) {
       const length = Math.hypot(input.x, input.z);
       p.dashX = length ? input.x / length : Math.sin(p.angle);
       p.dashZ = length ? input.z / length : -Math.cos(p.angle);
@@ -106,11 +114,14 @@ export function usePowers(round, world, commands, dt) {
   if (
     !m.cooldown &&
     !m.freeze &&
+    !m.stumble &&
+    !m.entering &&
+    !round.duel &&
     range > 0 &&
     range < blastReach &&
     dx * Math.sin(m.angle) - dz * Math.cos(m.angle) >= range * 0.5 &&
     world.clearance(m, d, 0) === 1 &&
-    (round.owner === 1 || (round.owner === 0 && round.lock < 0.4))
+    (round.owner === 1 || (round.owner === 0 && round.lock > 0 && round.lock < 0.4))
   ) {
     m.power = 0.5;
     m.cooldown = 7.5;

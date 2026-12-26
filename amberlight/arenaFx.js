@@ -86,6 +86,7 @@ export function makeEffects(stage) {
       0,
     );
     ring.rotation.x = PI / 2;
+    ring.name = 'marker';
   }
   function star(g, x, y, z, k) {
     const a = group(g, x, y, z);

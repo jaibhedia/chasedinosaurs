@@ -4,7 +4,7 @@ import { crossings, fjordCoast, iceDistance, ridgeFirs, spires } from '../src/sc
 
 export const pixelsPerUnit = 104;
 // Stretch the survey, not the runners, trunks, contact radii or movement speeds.
-export const survey = 80;
+export const survey = 60;
 export const spread = pixelsPerUnit / survey;
 const { w, h } = ONLINE_SIZE;
 export const bounds = { x: w / (2 * survey), z: h / (2 * survey) };
@@ -16,15 +16,56 @@ export const portals = [
   { x: w / 2 + 1450, y: h / 2 - 290, yaw: -1.27 },
 ];
 export const gates = portals.map((p) => ({ ...local(p), yaw: p.yaw, scale: 0.5 }));
-export const bridges = crossings.map((b) => ({
+// Span each inlet a second time, closer to the fossil basin.
+// Cut the matching strip out of the water polygon for physics and radar.
+const shortcuts = [
+  { x: 1050, y: 117, width: 632, height: 144 },
+  { x: -1380, y: -30, width: 144, height: 372 },
+];
+export const bridges = [...crossings, ...shortcuts].map((b, i) => ({
   x: b.x / survey,
   z: b.y / survey,
   width: b.width / survey,
   depth: b.height / survey,
-  landing: b.width > b.height ? 0.5 : 0,
+  high: i >= crossings.length,
+  landing: i >= crossings.length ? 1.1 : b.width > b.height ? 0.5 : 0,
 }));
 export const firs = ridgeFirs.map(([x, y]) => local({ x: x + w / 2, y: y + h / 2 }));
-const coast = fjordCoast(w, h);
+const [outer, east, west, ...ridges] = fjordCoast(w, h);
+function splitWater(path, b) {
+  const across = b.width > b.height ? 'y' : 'x';
+  const center = (across === 'y' ? h : w) / 2 + b[across];
+  return [-1, 1].map((sign) => {
+    const cut = center + (sign * Math.min(b.width, b.height)) / 2;
+    const points = [];
+    for (const [i, a] of path.entries()) {
+      const next = path[(i + 1) % path.length];
+      const keep = (a[across] - cut) * sign > 0;
+      if (keep) points.push(a);
+      if (keep !== (next[across] - cut) * sign > 0) {
+        const t = (cut - a[across]) / (next[across] - a[across]);
+        points.push({ x: a.x + t * (next.x - a.x), y: a.y + t * (next.y - a.y) });
+      }
+    }
+    // Round the two new corners so the nearest shoreline normal still
+    // points into the lane when approaching on a diagonal.
+    return points.flatMap((p, i) => {
+      if (Math.abs(p[across] - cut) > 0.001) return [p];
+      const inset = (q) => {
+        const t = Math.min(0.45, 27 / Math.hypot(q.x - p.x, q.y - p.y));
+        return { x: p.x + t * (q.x - p.x), y: p.y + t * (q.y - p.y) };
+      };
+      const a = inset(points[(i + points.length - 1) % points.length]),
+        b = inset(points[(i + 1) % points.length]);
+      return [0, 0.25, 0.5, 0.75, 1].map((t) => ({
+        x: (1 - t) ** 2 * a.x + 2 * t * (1 - t) * p.x + t * t * b.x,
+        y: (1 - t) ** 2 * a.y + 2 * t * (1 - t) * p.y + t * t * b.y,
+      }));
+    });
+  });
+}
+const coast = [outer, ...splitWater(east, shortcuts[0]), ...splitWater(west, shortcuts[1]), ...ridges];
+export const firstRidge = coast.length - ridges.length;
 export const paths = coast.map((path) => path.map(local));
 const clearing = new Clearing(w, h, coast);
 export function edge(x, z) {
@@ -77,12 +118,17 @@ const hills = [
   [22, 5, 9, 8, 1.17],
 ];
 function relief(x, z) {
+  x *= survey / 80;
+  z *= survey / 80;
   let y = 0;
   for (const [u, v, w, d, h] of hills) {
     const t = 1 - ((x - u) / w) ** 2 - ((z - v) / d) ** 2;
     if (t > 0) y += h * t * t;
   }
-  return y;
+  // Flat glacier tables with distinct banks and long straight ramps.
+  const pass = Math.min(4.1, (10 - Math.abs(x + 8)) * 0.6, (6.6 - Math.abs(z + 11)) * 0.76);
+  const lookout = Math.min(3.4, (7.8 - Math.abs(x - 7)) * 0.64, (6.6 - Math.abs(z - 14)) * 0.8);
+  return Math.max(y, pass, lookout);
 }
 // Short level landings keep the stonework and bridge abutments grounded.
 const pads = [
@@ -100,7 +146,7 @@ export function elevation(x, z) {
   for (const p of pads) {
     const dx = x - p.x,
       dz = z - p.z;
-    if (Math.abs(dx) > 11 || Math.abs(dz) > 11) continue;
+    if (Math.abs(dx) > p.halfX + 12 || Math.abs(dz) > p.halfZ + 12) continue;
     const a = Math.max(0, Math.abs(p.c * dx - p.s * dz) - p.halfX);
     const b = Math.max(0, Math.abs(p.s * dx + p.c * dz) - p.halfZ);
     // Limit the approach grade instead of squeezing an entire hillside
@@ -116,7 +162,15 @@ export function elevation(x, z) {
 export function deckHeight(b, along) {
   const half = Math.max(b.width, b.depth) / 2;
   const u = clamp(along / half, -1, 1);
-  return elevation(b.x, b.z) + 0.21 + half * 0.14 * (1 - u * u) ** 2;
+  const base = elevation(b.x, b.z) + 0.21;
+  // Leave the shore-side planks flat wherever a runner can enter from
+  // the side. Only the part above open water rises to the high deck.
+  if (b.high) {
+    const ramp = b.width > b.depth ? (along > 0 ? 3.1 : 4) : 2.26;
+    return base + Math.min(half * 0.29, 0.56 * Math.max(0, ramp - Math.abs(along)));
+  }
+  const arch = clamp(u * 2.12, -1, 1);
+  return base + half * 0.074 * (1 - arch * arch) ** 2;
 }
 function snowDepth(x, z) {
   const ice = iceDistance(x * survey, z * survey);

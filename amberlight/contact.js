@@ -1,8 +1,7 @@
-// Top-down outline in sculpt space, from the tail tip to the snout.
-// Keep animated toes, feathers and horns out of the blocking shape.
+// Only the haunches, torso and head block. The tail can sweep through a pursuer.
 export const modelScale = 0.46;
 const profile = [
-  [-3.18, 0.08],
+  [-0.83, 0.37],
   [-0.52, 0.62],
   [0.96, 0.62],
   [2.22, 0.32],
@@ -65,7 +64,7 @@ export function contact(a, b) {
 }
 
 // Keep the fast turn rate in open space. Near another dinosaur, limit only
-// the part of a pivot that would shove them with the sweeping snout or tail.
+// the part of a pivot that would shove them with the sweeping snout.
 function pivot(a, b, dt) {
   const dx = a.x - a.oldX - (b.x - b.oldX);
   const dz = a.z - a.oldZ - (b.z - b.oldZ);

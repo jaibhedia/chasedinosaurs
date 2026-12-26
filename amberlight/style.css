@@ -104,13 +104,12 @@ p {
   margin: 20px auto 0;
 }
 .touch,
-#stick,
-#sprint {
+#stick {
   display: none;
 }
 #board,
 #objective,
-#stamina {
+#cue {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
@@ -182,6 +181,7 @@ time {
   gap: 8px;
 }
 #abilities button {
+  min-width: 104px;
   border: 1px solid #d6a255;
   background: linear-gradient(#56351f, #2a1b17);
   box-shadow:
@@ -199,21 +199,72 @@ time {
   color: #9bffff;
   border-color: #9bffff;
 }
+#abilities #grab.lit,
+#cue {
+  color: #32200f;
+  background: #ffda80;
+  border: 1px solid #fff0b7;
+  box-shadow:
+    0 3px 0 #a26328,
+    0 3px 16px #07182088;
+  text-shadow: none;
+}
+#grab.lit kbd {
+  color: inherit;
+}
+#cue {
+  top: max(112px, 21vh);
+  border-radius: 6px;
+  padding: 7px 16px;
+  font-weight: 800;
+  font-size: clamp(13px, 2vw, 17px);
+  overflow: hidden;
+}
+#cue.urgent {
+  background: #a93720;
+  color: white;
+  border-color: #ffb686;
+}
+#cue.urgent::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 4px;
+  background: #fff4b5;
+  width: var(--time);
+}
 kbd {
   color: #ffdc8c;
   margin-right: 8px;
 }
 @media (pointer: coarse), (max-width: 760px) {
   #abilities {
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: min(50vw, 208px);
     right: 4vw;
-    bottom: calc(7vh + 92px);
+    bottom: max(7vh, env(safe-area-inset-bottom));
     gap: 5px;
   }
   #abilities button {
-    max-width: 122px;
+    min-width: 0;
+    padding: 6px 3px;
     font-size: 12px;
-    min-height: 40px;
+    min-height: 54px;
+  }
+  #grab {
+    grid-area: 2 / 2;
+  }
+  #tail {
+    grid-area: 2 / 1;
+  }
+  #cue {
+    top: max(112px, 26vh);
+    white-space: normal;
+    text-align: center;
+    max-width: 48vw;
+    width: max-content;
   }
 }
 @media (pointer: coarse) {
@@ -238,24 +289,6 @@ kbd {
   border: 2px solid #c3ebee9e;
   background: #092835c9;
 }
-#stamina {
-  bottom: max(26px, env(safe-area-inset-bottom));
-  text-align: center;
-  font-size: 13px;
-}
-meter {
-  display: block;
-  margin-top: 2px;
-  width: min(32vw, 230px);
-  height: 15px;
-}
-meter::-webkit-meter-bar {
-  background: #0b2737;
-  border: 1px solid #0b2737;
-}
-meter::-webkit-meter-optimum-value {
-  background: #78e5e3;
-}
 #stats {
   position: absolute;
   left: 14px;
@@ -271,8 +304,7 @@ meter::-webkit-meter-optimum-value {
   .touch {
     display: block;
   }
-  #stick,
-  #sprint {
+  #stick {
     display: grid;
     place-items: center;
     position: absolute;
@@ -291,13 +323,6 @@ meter::-webkit-meter-optimum-value {
     background: #e4fcffac;
     width: 42px;
     height: 42px;
-  }
-  #sprint {
-    right: max(6vw, env(safe-area-inset-right));
-    width: 84px;
-    height: 84px;
-    background: #714418ac;
-    border-color: #ffcf64;
   }
 }
 @media (max-width: 700px) {
@@ -357,14 +382,11 @@ meter::-webkit-meter-optimum-value {
   }
 }
 @media (max-height: 450px) and (pointer: coarse) {
+  #cue {
+    top: 25vh;
+  }
   #abilities {
-    bottom: 7vh;
-    right: calc(max(6vw, env(safe-area-inset-right)) + 92px);
-  }
-  #stamina {
-    bottom: 4px;
-  }
-  meter {
-    width: 26vw;
+    right: max(2vw, env(safe-area-inset-right));
+    width: min(32vw, 200px);
   }
 }

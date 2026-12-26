@@ -4,10 +4,10 @@ import blueData from './art/doux.bin?url';
 import redData from './art/mort.bin?url';
 
 // A short view model keeps the claws in frame without rendering the inside of Doux.
-export function forearms(camera) {
+export function forearms(camera, mort = false) {
   return [-1, 1].map((side) => {
     const arm = group(camera);
-    const hide = 0x144859;
+    const hide = mort ? 0xb74b24 : 0x144859;
     flow(
       arm,
       hide,
@@ -46,7 +46,7 @@ export function forearms(camera) {
     for (let i = 0; i < 4; i++)
       flow(
         arm,
-        i % 2 ? 0x152e43 : 0x207a77,
+        mort ? (i % 2 ? 0x642818 : 0xdf7931) : i % 2 ? 0x152e43 : 0x207a77,
         [
           [side * 0.046, -0.023, 0.046 + i * 0.026, 0.019],
           [side * 0.146, -0.03, 0.095 + i * 0.029, 0.021],

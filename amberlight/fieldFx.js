@@ -3,6 +3,8 @@ import { glow } from './effects.js';
 import { gates, local } from './terrain.js';
 import { blastReach, entryTime, exitTime } from './powers.js';
 import { eruptionMs, warningMs } from '../src/scene/icequake';
+import { recovery, swipeTime, tailTime } from './duel.js';
+import { items } from '../server/src/plains';
 
 const colors = {
   dash: 0x49eaff,
@@ -160,8 +162,142 @@ function portal(stage, world, p, index) {
     points.needsUpdate = true;
   };
 }
+// Three tapered ribbons in a single reusable mesh. The same strips trace
+// the slipstream, the tail's arc and the three fingers of a reaching claw.
+function ribbons(stage) {
+  const geo = new T.BufferGeometry();
+  const n = 16,
+    attr = new T.BufferAttribute(new Float32Array(3 * (n + 1) * 6), 3);
+  const faces = [];
+  for (let j = 0; j < 3; j++)
+    for (let i = 0; i < n; i++) {
+      const a = 2 * (j * (n + 1) + i);
+      faces.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+  geo.setAttribute('position', attr);
+  geo.setIndex(faces);
+  const strip = mesh(
+    stage,
+    geo,
+    new T.MeshBasicMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide }),
+  );
+  strip.frustumCulled = false;
+  return (color, opacity, curve) => {
+    strip.visible = opacity > 0.01;
+    if (!strip.visible) return;
+    strip.material.color.setHex(color);
+    strip.material.opacity = opacity;
+    for (let j = 0; j < 3; j++)
+      for (let i = 0; i <= n; i++) {
+        const t = i / n,
+          k = 2 * (j * (n + 1) + i);
+        const [x, y, z, w] = curve(j, t);
+        attr.setXYZ(k, x, y, z);
+        attr.setXYZ(k + 1, x, y + w * Math.sin(t * Math.PI), z);
+      }
+    attr.needsUpdate = true;
+  };
+}
+function actionFx(stage, world, index) {
+  const wake = ribbons(stage),
+    slash = ribbons(stage);
+  const shock = mesh(
+    stage,
+    new T.TorusGeometry(1, 0.034, 5, 36),
+    new T.MeshBasicMaterial({
+      color: 0xc7ffff,
+      transparent: true,
+      depthWrite: false,
+    }),
+  );
+  const geom = new T.BufferGeometry();
+  const pos = new T.BufferAttribute(new Float32Array(24 * 3), 3);
+  geom.setAttribute('position', pos);
+  const dust = new T.Points(
+    geom,
+    new T.PointsMaterial({ size: 0.064, transparent: true, depthWrite: false }),
+  );
+  dust.frustumCulled = false;
+  stage.add(dust);
+  return (game, p, y, time, reduced, first) => {
+    const fp = first && !index;
+    const { duel } = game;
+    const c = Math.cos(p.angle),
+      s = Math.sin(p.angle);
+    const dash = p.active === 'dash',
+      speed = !index && p.power > 0;
+    const boosting = dash || speed || p.active === 'pepper';
+    const color = colors[p.active] ?? (index ? 0xff923f : 0x9cfbff);
+    const length = dash ? 3.15 : speed ? 2.44 : 1.62;
+    shock.visible = dash && !reduced && !fp;
+    if (shock.visible) {
+      const progress = 1 - (p.remaining * 1000) / items.dash.ms;
+      shock.position.set(p.x - s * progress, y + 0.57, p.z + c * progress);
+      shock.rotation.y = -p.angle;
+      shock.scale.setScalar(0.38 + progress * 0.91);
+      shock.material.opacity = 1 - progress;
+    }
+    wake(color, !fp && !reduced && boosting && p.speed > 0.2 ? (dash ? 0.94 : 0.74) : 0, (j, t) => {
+      const phase = j * 2.094 + time * (dash ? 24 : 11) - t * 3.4;
+      const width = (0.34 + 0.5 * t) * Math.cos(phase),
+        back = t * length - 0.52;
+      const x = p.x + width * c - back * s,
+        z = p.z + width * s + back * c;
+      return [x, world.ground({ x, z }) + 0.57 + 0.41 * Math.sin(phase), z, dash ? 0.18 : 0.094];
+    });
+    const swiping = duel && duel.from !== index;
+    const u = swiping ? duel.age / (swipeTime + recovery) : 0;
+    const v = p.tail / tailTime;
+    const target = game.players[1 - index];
+    slash(
+      index ? 0xffaa63 : 0xc6ffff,
+      reduced || first ? 0 : 0.89 * Math.sin(Math.PI * (p.tail ? v : u)),
+      (j, t) => {
+        if (p.tail) {
+          const a = (0.9 - 1.8 * v + t * 0.98) * p.side,
+            r = 1.28 + j * 0.135;
+          return [
+            p.x + r * Math.sin(a - p.angle),
+            y + 0.51 + j * 0.085,
+            p.z + r * Math.cos(a - p.angle),
+            0.07,
+          ];
+        }
+        const a = Math.sin(Math.PI * u) * (0.41 + 0.59 * t);
+        const x = p.x + (target.x - p.x) * a,
+          z = p.z + (target.z - p.z) * a;
+        const bend = (j - 1) * 0.105 + Math.sin(t * Math.PI) * 0.24 * duel.side;
+        return [
+          x + c * bend,
+          world.ground({ x, z }) + 0.87 + 0.27 * Math.sin(t * Math.PI) + j * 0.085,
+          z + s * bend,
+          0.066,
+        ];
+      },
+    );
+    dust.visible = !!(p.active || p.power) && !reduced && !fp;
+    if (!dust.visible) return;
+    dust.material.color.setHex(color);
+    for (let i = 0; i < pos.count; i++) {
+      const u = (time * (dash ? 4 : 1.6) + i * 0.618) % 1;
+      const a = i * 2.4 + time * (p.active === 'hourglass' ? -6 : 4);
+      const r = p.active === 'magnet' ? 1.6 * (1 - u) : p.active === 'shell' ? 0.8 : 0.36 + 0.48 * u;
+      const back = boosting ? u * length : 0;
+      const height =
+        p.active === 'feather'
+          ? 1.6 * (1 - u)
+          : p.active === 'hourglass'
+            ? 0.65 + 0.33 * Math.sin(2 * a)
+            : u * 1.2;
+      pos.setXYZ(i, p.x + Math.cos(a) * r - s * back, y + 0.1 + height, p.z + Math.sin(a) * r + c * back);
+    }
+    pos.needsUpdate = true;
+  };
+}
 export function fieldFx(stage, world, models) {
   const shapes = relics();
+  const streaks = new T.Group();
+  const wind = [ribbons(streaks), ribbons(streaks)];
   // Drape ground indicators across the same ramps as the feet. A rigid
   // horizontal ring disappears halfway into the snow on a climb.
   function conform(ring, p, base) {
@@ -186,7 +322,8 @@ export function fieldFx(stage, world, models) {
     const circle = ring(root, 0.37, 0.026, 0xffdc8c);
     return { root, symbol, light, circle };
   });
-  const runners = models.map(({ body }) => ({
+  const runners = models.map(({ body }, i) => ({
+    animate: actionFx(stage, world, i),
     skin: body.material,
     aura: ring(stage, 0.55, 0.038, 0x55ffff),
     shield: mesh(
@@ -229,9 +366,25 @@ export function fieldFx(stage, world, models) {
         );
     }
   }
-  return (game, camera, reduced) => {
+  return (game, camera, reduced, first) => {
     const { field, players } = game;
     const time = field.elapsed / 1000;
+    const doux = players[0];
+    const dash = doux.active === 'dash';
+    if (!streaks.parent) camera.add(streaks);
+    for (const [i, draw] of wind.entries()) {
+      const show = first && !reduced && doux.speed > 0.2 && (dash || doux.power || doux.active === 'pepper');
+      draw(colors[doux.active] ?? 0xc3ffff, show ? (dash ? 0.9 : 0.55) : 0, (j, t) => {
+        const a = (time * (dash ? 5 : 2.5) + 0.34 * j + i * 0.47) % 1;
+        const r = 0.52 + 0.62 * a + 0.28 * t;
+        return [
+          (i ? 1 : -1) * r * camera.aspect * 0.31,
+          (j - 1.15) * r * 0.18 + 0.02 * Math.sin(t * 3.14),
+          -0.4,
+          dash ? 0.013 : 0.006,
+        ];
+      });
+    }
     for (const animate of arches) animate(field, reduced);
     let count = 0;
     for (const site of field.sites) {
@@ -254,6 +407,7 @@ export function fieldFx(stage, world, models) {
     for (const [i, p] of players.entries()) {
       const { skin, aura, shield } = runners[i];
       const y = world.ground(p);
+      runners[i].animate(game, p, y, time, reduced, first);
       skin.emissive.setHex(p.entering || p.warp ? 0x91ffff : i ? 0xff3a0c : 0x10edff);
       skin.emissiveIntensity = p.entering
         ? 1 - p.entering
@@ -269,6 +423,7 @@ export function fieldFx(stage, world, models) {
       if (aura.visible) conform(aura, p, y);
       shield.visible = p.active === 'shell' || p.freeze > 0;
       shield.material.color.setHex(p.freeze ? 0x87dfff : 0x90ffca);
+      shield.scale.setScalar(reduced ? 1 : 1 + 0.065 * Math.sin(time * 9));
       shield.position.set(p.x, y + 0.54, p.z);
     }
     const mort = players[1];

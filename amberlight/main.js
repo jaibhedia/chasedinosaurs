@@ -1,6 +1,8 @@
 import * as T from 'three';
 import { makeFjord } from './fjord.js';
-import { runner, forearms } from './dinosaurs.js';
+import { runner } from './dinosaurs.js';
+import { animateHands } from './hands.js';
+import { swipeTime, recovery, canSave } from './duel.js';
 import { makeEffects, footprints } from './arenaFx.js';
 import { makeGrade } from './grade.js';
 import { controls } from './controls.js';
@@ -14,10 +16,9 @@ import { fieldFx } from './fieldFx.js';
 const $ = (id) => document.getElementById(id);
 const canvas = document.querySelector('canvas');
 const map = /** @type {HTMLCanvasElement} */ ($('map')).getContext('2d');
-const energy = document.querySelector('meter');
 const coarse = matchMedia('(pointer:coarse)').matches;
 const perf = new URLSearchParams(location.search).has('stats');
-const goal = 'Keep the golden egg longer than Mort in 45 seconds. Bump him to steal it back.';
+const goal = 'Hold the egg longer than Mort in 45 seconds. Grab when close. Save as his claws reach in.';
 const clock = (t) => `0:${String(Math.ceil(t)).padStart(2, '0')}`;
 const radarScale = 5.18 / spread;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -56,7 +57,38 @@ function hud(game, input, world) {
   $('botScore').textContent = m.score.toFixed(1);
   $('blue').classList.toggle('holder', game.owner === 0);
   $('red').classList.toggle('holder', game.owner === 1);
-  energy.value = d.energy;
+  const { duel, owner } = game;
+  const incoming = duel && !duel.result && duel.from === 0;
+  const save = owner === 0 && canSave(game);
+  const ready = (incoming && save) || (game.canGrab && owner === 1);
+  $('grab').classList.toggle('lit', !!ready);
+  $('grab').classList.toggle('spent', !ready);
+  $('grab').querySelector('span').textContent =
+    owner === 0 ? (d.guardCooldown ? `Save ${d.guardCooldown.toFixed(1)}s` : 'Save') : 'Grab';
+  const tail = owner === 0 && game.rear;
+  $('tail').classList.toggle('lit', tail);
+  $('tail').classList.toggle('spent', !tail);
+  $('tail').querySelector('span').textContent = d.tailCooldown
+    ? `Tail ${d.tailCooldown.toFixed(1)}s`
+    : 'Tail swipe';
+  const cue = $('cue');
+  const key = coarse ? '' : navigator.getGamepads?.()[0] ? 'A · ' : 'Q · ';
+  let prompt = '';
+  if (duel?.result) {
+    if (duel.result === 'taken') prompt = owner === 0 ? 'Got it! Run!' : 'Mort stole it!';
+    else if (duel.result === 'save') prompt = owner === 0 ? 'Saved! Run!' : 'Mort saved it!';
+    else prompt = owner === 0 ? 'Escaped!' : 'Out of reach';
+  } else if (incoming) prompt = duel.saved ? 'Guarding!' : save ? key + 'Save now!' : 'Guard recovering';
+  else if (duel) prompt = 'Grabbing…';
+  else if (d.tail) prompt = 'Tail swipe!';
+  else if (d.stumble) prompt = 'Off balance';
+  else if (owner === 1 && game.canGrab) prompt = key + 'Grab!';
+  else if (owner === 0 && game.near && game.lock <= 0)
+    prompt = d.guardCooldown ? 'Guard recovering' : 'Mort close · Watch his claws';
+  cue.hidden = !prompt;
+  cue.textContent = prompt;
+  cue.classList.toggle('urgent', !!incoming && !duel.saved);
+  if (incoming) cue.style.setProperty('--time', `${100 * (1 - duel.age / swipeTime)}%`);
   powerLabel.textContent = d.power
     ? `Speed ${d.power.toFixed(1)}s`
     : d.cooldown
@@ -81,9 +113,13 @@ function hud(game, input, world) {
           ? (e.name === 'Meteor shower' ? 'Icequake' : e.name) +
             (e.age < 0 ? ` in ${Math.ceil(-e.age / 1000)}s` : '')
           : '';
-  $('event').hidden = !notice;
+  $('event').hidden = !notice || !!prompt;
   $('event').textContent = notice;
-  $('objective').textContent = ['Grab the egg', 'You have it · Run!', 'Tag Mort to steal'][game.owner + 1];
+  $('objective').textContent =
+    ['Reach the egg', 'You have it · Run!', 'Catch Mort'][game.owner + 1] +
+    (game.owner >= 0 && game.lock > 0
+      ? ` · ${owner === 0 ? 'Safe' : 'Protected'} ${game.lock.toFixed(1)}s`
+      : '');
   map.clearRect(0, 0, 288, 288);
   map.save();
   map.translate(144, 144);
@@ -125,7 +161,7 @@ async function start() {
     arenaData = arena(fjord);
   const world = { ...arenaData, chart: chart(arenaData) };
   const models = await Promise.all([runner(stage, false), runner(stage, true)]);
-  const arms = forearms(camera);
+  const hands = animateHands(camera, stage);
   scene.add(camera);
   const tracks = footprints(stage, world.ground, world.icy);
   const poses = models.map((model, i) => rig(model, i === 1, world.ground, tracks.stamp));
@@ -174,7 +210,7 @@ async function start() {
         y = world.ground(actor);
       m.g.position.set(actor.x, y, actor.z);
       m.g.rotation.y = -actor.angle;
-      const step = poses[i](actor, dt, time);
+      const step = poses[i](actor, dt, time, game.duel, i);
       const pulse = actor.entering ? 1 - actor.entering : actor.warp / exitTime;
       if (!reduced.matches) {
         m.g.scale.setScalar(modelScale * (1 - 0.77 * pulse * pulse));
@@ -188,6 +224,13 @@ async function start() {
     if (owner) {
       // Leave the carrier's head and leading foot readable from the higher camera.
       egg.position.set(owner.x, world.ground(owner) + 3.85 * modelScale, owner.z);
+      const duel = game.duel;
+      if (duel?.result === 'taken' && !reduced.matches) {
+        const from = game.players[duel.from],
+          u = T.MathUtils.smoothstep(duel.age, swipeTime, swipeTime + recovery);
+        egg.position.lerp(new T.Vector3(from.x, world.ground(from) + 3.85 * modelScale, from.z), 1 - u);
+        egg.position.y += 0.45 * Math.sin(u * Math.PI);
+      }
       egg.scale.setScalar(0.34);
     } else {
       egg.position.set(game.egg.x, world.ground(game.egg), game.egg.z);
@@ -200,7 +243,8 @@ async function start() {
       c = Math.cos(input.yaw),
       height = world.ground(p);
     const portrait = camera.aspect < 1.16;
-    const fov = (input.first ? 76 : portrait ? 74 : 56) + (p.boost && !reduced.matches ? 3 : 0);
+    const fov =
+      (input.first ? 76 : portrait ? 74 : 56) + (reduced.matches ? 0 : p.dashLeft ? 8 : p.power ? 4 : 0);
     camera.fov += dt ? (fov - camera.fov) * (1 - Math.exp(-dt * 9)) : fov - camera.fov;
     camera.updateProjectionMatrix();
     const fp = input.first;
@@ -241,25 +285,9 @@ async function start() {
     }
     if (!reduced.matches && p.knock) pitch += Math.sin(time * 72) * p.knock * 0.12;
     camera.rotation.set(-pitch, -input.yaw, roll, 'YXZ');
-    updateField(game, camera, reduced.matches);
+    updateField(game, camera, reduced.matches, fp);
     models[0].g.visible = !fp;
-    arms.forEach((arm, i) => {
-      const side = i ? 1 : -1;
-      arm.visible = fp;
-      arm.position.set(
-        side * (game.owner === 0 ? 0.131 : Math.min(0.322, camera.aspect * 0.23)),
-        -0.259 +
-          Math.sin(time * 2) * 0.004 +
-          Math.sin(p.phase * 6.28) * side * gait.amount * (0.014 + 0.012 * gait.drive),
-        -0.353,
-      );
-    });
-    const holding = fp && game.owner === 0;
-    if (holding) {
-      if (egg.parent !== camera) camera.add(egg);
-      egg.position.set(0, -0.351, -0.51);
-      egg.scale.setScalar(0.166);
-    } else if (egg.parent !== stage) stage.add(egg);
+    hands(game, fp, gait, egg, reduced.matches);
     const { mirrorMap, mirrorProjection, floor, base, snowfield, focus } = fjord;
     focus.set(0, 0, 0);
     if (reflected < 0 || now - reflected > 80) {
@@ -282,7 +310,7 @@ async function start() {
     }
     if (!fp) camera.worldToLocal(focus.set(p.x, height + 0.46, p.z));
     finish(camera);
-    if (now - hudTime > 50 || !dt) {
+    if (game.duel || now - hudTime > 50 || !dt) {
       hud(game, input, world);
       hudTime = now;
     }

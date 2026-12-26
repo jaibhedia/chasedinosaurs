@@ -1,5 +1,7 @@
 import * as T from 'three';
 import { modelScale } from './match.js';
+import { swipeTime, recovery, tailTime } from './duel.js';
+import { items } from '../server/src/plains';
 
 // The two sculpts share a running bind pose: right foot planted and left
 // foot folded underneath. Fit a three-link leg to each side of that pose.
@@ -183,7 +185,7 @@ export function rig(model, mort, ground, stamp) {
     previousSpeed = 0,
     runner;
   const anchors = [null, null];
-  return function pose(player, dt, time) {
+  return function pose(player, dt, time, duel, index) {
     if (runner !== player) {
       runner = player;
       anchors.fill(null);
@@ -202,11 +204,18 @@ export function rig(model, mort, ground, stamp) {
     const step = (t - stance / 2) * tau;
     const beat = Math.cos(step * 2);
     const weight = Math.cos(step) * amount;
+    const strike =
+      duel && duel.from !== index
+        ? smooth(duel.age, 0, swipeTime) * (1 - smooth(duel.age, swipeTime, swipeTime + recovery))
+        : 0;
+    const lash = player.side * Math.sin((tau * player.tail) / tailTime) * smooth(player.tail, 0, 0.13);
+    const dive = player.dashLeft ? Math.sin((Math.PI * player.remaining * 1000) / items.dash.ms) : 0;
     // Mort sinks into a heavy plant and rocks shoulder to shoulder. Doux
     // folds the heels higher, lowers the head and tucks the arms at speed.
     const bob =
       (mort ? -0.115 * beat - 0.029 * Math.cos(step * 4) : -0.086 * beat) * amount -
       0.078 * drive -
+      0.085 * dive -
       0.075 * Math.abs(launch) +
       0.018 * Math.sin(time * (mort ? 2.2 : 3)) * (1 - amount);
     const c = Math.cos(player.angle),
@@ -219,13 +228,18 @@ export function rig(model, mort, ground, stamp) {
     // Move the upper leg with the hip; the foot anchors stay in world space.
     const shift = weight * (mort ? 0.132 : 0.107);
     const bank = player.turn * amount;
-    const lean = bank * 0.027 + weight * (mort ? 0.091 : 0.057);
-    const twist = Math.sin(step - 0.32) * amount * (mort ? 0.042 : 0.065) - bank * 0.012;
+    const lean =
+      bank * 0.027 +
+      weight * (mort ? 0.091 : 0.057) +
+      player.stumble * 1.05 * (c * player.pushX + s * player.pushZ);
+    const twist = Math.sin(step - 0.32) * amount * (mort ? 0.042 : 0.065) - bank * 0.012 + 0.21 * lash;
     const pitch =
       slope * 0.63 +
       (mort ? -0.065 : -0.128) * drive +
       (mort ? 0.038 : 0.021) * beat * amount -
-      0.115 * launch;
+      0.115 * launch -
+      0.13 * dive -
+      0.07 * strike;
     const torso = bones[0].matrix.makeRotationFromEuler(new T.Euler(pitch, twist, -lean, 'ZXY'));
     torso.setPosition(
       shift - torso.elements[4] * hip[0],
@@ -281,7 +295,10 @@ export function rig(model, mort, ground, stamp) {
         to[3][1] - sin * rest[3][0] - y * rest[3][1],
       );
       const arm = bones[9 + i].matrix.makeRotationX(
-        -(mort ? 0.2 : 0.36) * amount * Math.cos(phase * tau - 0.3) - drive * (mort ? 0.16 : 0.48),
+        -(mort ? 0.2 : 0.36) * amount * Math.cos(phase * tau - 0.3) -
+          drive * (mort ? 0.16 : 0.48) +
+          strike * 1.55 -
+          0.45 * dive,
       );
       arm.setPosition(
         shift - twist * 0.85,
@@ -293,7 +310,8 @@ export function rig(model, mort, ground, stamp) {
       const bend =
         ((Math.sin(t * tau - 0.58 * j) * (mort ? 0.085 : 0.145) * amount * (1 - 0.53 * drive) +
           Math.sin(time * 1.9) * 0.029 +
-          player.turn * 0.041) *
+          player.turn * 0.041 +
+          lash * 1.19) *
           j) /
         3;
       const tail = bones[10 + j].matrix.makeRotationFromEuler(new T.Euler(0.46 * slope, bend, 0));

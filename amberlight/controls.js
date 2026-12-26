@@ -4,17 +4,20 @@ export function controls(canvas, active, pause, changeView) {
   const keys = new Set();
   const pad = document.querySelector('#stick'),
     thumb = pad.querySelector('i');
-  const button = document.querySelector('#sprint');
   const requests = new Set();
   const pressed = new Set();
-  for (const name of ['power', 'item']) {
-    document.getElementById(name).onclick = () => {
+  const actions = ['grab', 'power', 'item', 'tail'];
+  for (const name of actions) {
+    const button = document.getElementById(name);
+    button.onpointerdown = () => {
       if (active()) requests.add(name);
+    };
+    button.onclick = (e) => {
+      if (!e.detail && active()) requests.add(name);
     };
   }
   let joystick,
     drag,
-    sprinting,
     axisX = 0,
     axisY = 0,
     lastX,
@@ -28,7 +31,7 @@ export function controls(canvas, active, pause, changeView) {
       requests.clear();
       pressed.clear();
       axisX = axisY = 0;
-      joystick = drag = sprinting = undefined;
+      joystick = drag = undefined;
       thumb.style.transform = '';
     },
     command(dt) {
@@ -38,16 +41,14 @@ export function controls(canvas, active, pause, changeView) {
         Number(keys.has('KeyS') || keys.has('ArrowDown')) -
         axisY;
       let right = Number(keys.has('KeyD')) - Number(keys.has('KeyA')) + axisX;
-      let boost = keys.has('ShiftLeft') || keys.has('ShiftRight') || sprinting !== undefined;
       const pad = navigator.getGamepads?.()[0];
       if (pad) {
         const dead = (v) => (Math.abs(v) > 0.18 ? v : 0);
         right += dead(pad.axes[0]);
         forward -= dead(pad.axes[1]);
         turn += dead(pad.axes[2]);
-        boost ||= pad.buttons[0]?.pressed;
-        for (const [index, name] of ['power', 'item'].entries()) {
-          if (pad.buttons[index + 1]?.pressed) {
+        for (const [index, name] of actions.entries()) {
+          if (pad.buttons[index]?.pressed) {
             if (!pressed.has(name)) requests.add(name);
             pressed.add(name);
           } else pressed.delete(name);
@@ -59,7 +60,8 @@ export function controls(canvas, active, pause, changeView) {
       return {
         x: s * forward + c * right,
         z: -c * forward + s * right,
-        sprint: boost,
+        grab: requests.delete('grab'),
+        tail: requests.delete('tail'),
         power: requests.delete('power'),
         item: requests.delete('item'),
       };
@@ -75,6 +77,8 @@ export function controls(canvas, active, pause, changeView) {
     if (!e.repeat) {
       if (e.code === 'Space') requests.add('power');
       if (e.code === 'KeyE') requests.add('item');
+      if (e.code === 'KeyQ') requests.add('grab');
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') requests.add('tail');
       if (e.code === 'KeyC') changeView();
       if (e.code === 'KeyP' || e.code === 'Escape') pause();
       if (e.code === 'KeyF') document.querySelector('#stats').toggleAttribute('hidden');
@@ -110,12 +114,11 @@ export function controls(canvas, active, pause, changeView) {
       lastY = e.clientY;
     }
   }
-  for (const el of [canvas, pad, button]) {
+  for (const el of [canvas, pad]) {
     el.addEventListener('pointerdown', (e) => {
       if (!active() || document.pointerLockElement) return;
       el.setPointerCapture(e.pointerId);
       if (el === pad) joystick = e.pointerId;
-      if (el === button) sprinting = e.pointerId;
       if (el === canvas) {
         drag = e.pointerId;
         lastX = e.clientX;
@@ -131,7 +134,6 @@ export function controls(canvas, active, pause, changeView) {
         thumb.style.transform = '';
       }
       if (e.pointerId === drag) drag = undefined;
-      if (e.pointerId === sprinting) sprinting = undefined;
     });
   }
   return input;

@@ -1,7 +1,8 @@
 import { bounds, pixelsPerUnit, spread } from './terrain.js';
 import { collide } from './contact.js';
 import { actions, crossGate, fieldState, usePowers } from './powers.js';
-import { MAGNET_REACH, items } from '../server/src/plains';
+import { items } from '../server/src/plains';
+import { contest, defense, challenge } from './duel.js';
 
 // Match the 2D Fjord's 64px body, 504px/s Doux and 1280px reference view.
 // The foot radius is for terrain navigation; runners use their oriented outlines.
@@ -116,7 +117,7 @@ export function arena({
     }
   function path(a, b) {
     // A target pressed against a wall can be a few millimetres inside
-    // the clearance margin. Don't stop at the last node before a tag.
+    // the clearance margin. Don't stop at the last node before a grab.
     if (clearance(a, b, radius - 0.01) === 1) return b;
     let start,
       goal,
@@ -155,6 +156,7 @@ export function arena({
 function racer(x, z, angle) {
   return {
     ...actions(),
+    ...defense(),
     x,
     z,
     angle,
@@ -167,14 +169,12 @@ function racer(x, z, angle) {
     driving: false,
     speed: 0,
     turn: 0,
-    energy: 1,
-    boost: false,
     effort: 0,
-    tired: false,
   };
 }
 export function newRound(seed = Math.floor(Math.random() * 2 ** 32)) {
   return {
+    ...contest(seed),
     field: fieldState(seed),
     time: duration,
     owner: -1,
@@ -241,7 +241,6 @@ function steer(round, world, dt) {
   return {
     x: (w.x - mort.x) / range,
     z: (w.z - mort.z) / range,
-    sprint: round.owner === 0 && distance(player, mort) > 5,
   };
 }
 
@@ -254,7 +253,7 @@ export function tick(round, world, input, dt) {
   const commands = [input, steer(round, world, dt)];
   usePowers(round, world, commands, dt);
   round.players.forEach((p, i) => {
-    const { x, z, sprint } = commands[i],
+    const { x, z } = commands[i],
       mag = Math.hypot(x, z);
     p.oldX = p.x;
     p.oldZ = p.z;
@@ -264,17 +263,14 @@ export function tick(round, world, input, dt) {
     const skating = world.icy(p);
     const ice = skating && p.active !== 'feather';
     p.driving = mag > 0.001;
-    if (p.energy > 0.3) p.tired = false;
-    const wasBoosting = p.boost;
     const powered = i === 0 && p.power > 0;
-    p.boost = !!((powered || (sprint && !p.tired)) && p.driving && !p.freeze && !p.knock);
     const pepper = p.active === 'pepper';
-    p.energy = clamp(p.energy + dt * (p.boost && !powered && !pepper ? -0.45 : 0.21), 0, 1);
-    if (!p.energy) p.tired = true;
     const pace =
       (i === 1 ? (4 * 118) / pixelsPerUnit : speed) *
-      (round.owner === i ? 0.9 : 1) *
-      (powered ? 1.6 : pepper ? 1.35 : p.boost ? 1.32 : 1) *
+      1.32 *
+      (round.owner === i ? 0.86 : 1) *
+      (powered ? 1.48 : pepper ? 1.32 : 1) *
+      (p.stumble ? 0.74 : 1) *
       (p.slow ? 0.3 : 1) *
       (skating ? 1.3 : 1);
     const length = Math.max(mag, 1);
@@ -283,20 +279,13 @@ export function tick(round, world, input, dt) {
         ? world.ground({ x: p.x + (x / length) * 0.75, z: p.z + (z / length) * 0.75 }) - world.ground(p)
         : 0;
     const scale = (pace * (1 - clamp(rise * 0.38, -0.11, 0.11))) / length;
-    // Same response curves as gameScene's human move. Apply the burst on
-    // the first tick instead of waiting for acceleration to catch up.
+    // Keep the 2D response curves even at the faster gallop.
     const reversing = p.vx * x + p.vz * z < 0;
     const response = ice ? (i === 0 ? (reversing ? 19 : 13) : 7) : i === 0 ? 64 : reversing ? 40 : 32;
     const grip = 1 - Math.exp(-dt * (p.driving ? response : ice ? 4 : 40));
-    if (!wasBoosting && p.boost && !reversing) {
-      // Repeated sprint taps must not compound the previous burst.
-      const burst = Math.min(powered ? 1.6 : 1.32, pace / Math.max(0.01, Math.hypot(p.vx, p.vz)));
-      p.vx *= burst;
-      p.vz *= burst;
-    }
     p.vx += (x * scale - p.vx) * grip;
     p.vz += (z * scale - p.vz) * grip;
-    if (p.freeze || p.knock) p.dashLeft = 0;
+    if (p.freeze || p.knock || p.stumble) p.dashLeft = 0;
     if (p.freeze) p.vx = p.vz = 0;
     else if (p.knock) {
       p.vx = (p.knockX * p.force * p.knock) / 0.32;
@@ -307,6 +296,11 @@ export function tick(round, world, input, dt) {
       p.vx = p.dashX * dash;
       p.vz = p.dashZ * dash;
       p.driving = true;
+    } else if (p.stumble) {
+      const push = 3.6 * Math.min(1, p.stumble * 6);
+      const response = 1 - Math.exp(-dt * 35);
+      p.vx += (x * scale + push * p.pushX - p.vx) * response;
+      p.vz += (z * scale + push * p.pushZ - p.vz) * response;
     }
     if (!p.driving && Math.hypot(p.vx, p.vz) < 0.045) p.vx = p.vz = 0;
     p.x += p.vx * dt;
@@ -320,36 +314,8 @@ export function tick(round, world, input, dt) {
     p.angle += clamp(wrap(target - p.angle), -dt * 34, dt * 34);
   });
   crossGate(round, world);
-  const hit = collide(you, bot, world, dt);
-  const magnet = (p) => (p.active === 'magnet' ? MAGNET_REACH / pixelsPerUnit : 0);
-  let next = round.owner;
-  if (next < 0) {
-    const a = distance(you, round.egg),
-      b = distance(bot, round.egg);
-    if (a <= radius + 0.4 + magnet(you)) next = 0;
-    if (b <= radius + 0.4 + magnet(bot) && (next < 0 || b < a)) next = 1;
-  } else if (
-    hit.gap <= magnet(round.players[1 - next]) + 1e-6 &&
-    round.lock <= 0 &&
-    round.separated &&
-    !round.players[1 - next].freeze
-  )
-    next = 1 - next;
-  if (next !== round.owner) {
-    round.owner = next;
-    round.think = 0;
-    round.escape = null;
-    round.lock = 1.8;
-    round.separated = false;
-    const loser = round.players[1 - next];
-    if (hit.gap <= 1e-6 && loser.active !== 'shell') {
-      // Mort's passive halves the impulse when Doux bumps the egg loose.
-      const push = next === 0 ? 3.5 : -7;
-      loser.vx = hit.x * push;
-      loser.vz = hit.z * push;
-    }
-  }
-  if (hit.gap > 0.16 + magnet(round.players[round.owner === 0 ? 1 : 0])) round.separated = true;
+  collide(you, bot, world, dt);
+  challenge(round, world, input, dt);
   // Animate the resolved travel, including wall slides and player separation.
   for (const p of round.players) {
     const dx = p.x - p.oldX,
@@ -369,9 +335,8 @@ export function tick(round, world, input, dt) {
     p.speed = travel / dt;
     p.ice = world.icy(p);
     const heavy = p === bot;
-    const sprint = p.speed > 2 && (p.boost || p.active === 'pepper' || p.active === 'dash');
-    p.effort += ((sprint ? 1 : 0) - p.effort) * (1 - Math.exp(-dt * 12));
-    // A sprint adds airborne distance, rather than accelerating the foot cycle.
+    p.effort += ((p.driving ? 1 : 0) - p.effort) * (1 - Math.exp(-dt * 18));
+    // At speed add airborne distance, rather than accelerating the foot cycle.
     const cadence = (heavy ? 2.04 : 2.52) + 0.21 * p.effort;
     const length = Math.max(heavy ? 1.6 : 1.34, p.speed / cadence);
     p.stride = Math.max(
@@ -381,5 +346,5 @@ export function tick(round, world, input, dt) {
     // Coast with shorter catch steps instead of locking both feet in place.
     p.phase = (p.phase + (travel / p.stride) * (!p.driving && p.ice ? 0.65 : 1)) % 1;
   }
-  if (next >= 0) round.players[next].score += dt;
+  if (round.owner >= 0) round.players[round.owner].score += dt;
 }
