@@ -186,7 +186,7 @@ test('crouch, leap onto the face, a split second planted, a one-step jump, then 
   assert.ok(near(seen.plant, 0.24));
   assert.ok(near(seen.air - seen.plant, 0.12));
   assert.ok(near(seen.landed - seen.air, 0.22));
-  assert.ok(air > 0.45 && air < 0.65);
+  assert.ok(air > 0.38 && air < 0.6);
   assert.ok(roll > 0.95);
   assert.ok(speed > 8 * 0.95);
   assert.ok(away > 0.4);
@@ -205,6 +205,22 @@ test('the approach decides the run: a square hit runs slower along the wall than
     square = wallRun(0, -7.5, 200);
   assert.ok(square.along < glancing.along);
   assert.ok(square.speed > 6);
+});
+
+test('the direction held to trigger a wall jump is ignored after landing until it is let go', () => {
+  const { game, world, control, p } = approach(5.66, -5.66);
+  control.at = wallJump(2);
+  for (let i = 0; i < 120 && p.cut?.wall?.phase !== 'landed'; i++) carve(game, world, 1, control);
+  const landing = Math.atan2(p.vx, -p.vz);
+  // Still holding the same direction: runs straight on.
+  carve(game, world, 40, control);
+  assert.ok(Math.abs(wrapAngle(Math.atan2(p.vx, -p.vz) - landing)) < 0.1);
+  // Let go, then steer again: it turns.
+  control.at = () => ({ steer: 0 });
+  carve(game, world, 3, control);
+  control.at = () => ({ steer: 1 });
+  carve(game, world, 30, control);
+  assert.ok(wrapAngle(Math.atan2(p.vx, -p.vz) - landing) > 0.3);
 });
 
 test('up on a wall or in the air the runner cannot be grabbed', () => {

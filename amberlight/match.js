@@ -290,8 +290,17 @@ export function tick(round, world, input, dt) {
     const cutting = i === 0 && cutMotion(p, pace, ice, dt, world);
     const traction = p.skid ? response + ((ice ? 5 : 7) - response) * p.skid : response;
     const grip = cutting ? 0 : 1 - Math.exp(-dt * (p.driving ? traction : ice ? 4 : 40));
+    const before = Math.hypot(p.vx, p.vz);
     p.vx += (x * scale - p.vx) * grip;
     p.vz += (z * scale - p.vz) * grip;
+    // Running from ice onto snow (or out of a boost) eases down to the new
+    // pace instead of braking in a frame. Stops and reversals stay sharp.
+    const after = Math.hypot(p.vx, p.vz);
+    if (i === 0 && p.driving && !reversing && !cutting && after < before - 8 * dt) {
+      const keep = (before - 8 * dt) / after;
+      p.vx *= keep;
+      p.vz *= keep;
+    }
     if (p.freeze || p.knock || p.stumble) p.dashLeft = 0;
     if (p.freeze) p.vx = p.vz = 0;
     else if (p.knock) {
@@ -322,7 +331,8 @@ export function tick(round, world, input, dt) {
     // Coming out of a drift it keeps facing the new heading while the old
     // momentum is still being bled off.
     if (cutting || (i === 0 && p.cut && !p.cut.wall && p.skid > 0)) target = p.cut.target;
-    const pivot = dt * (cutting ? 15 : p.skid ? 10 : 34);
+    // Turn the body to a new heading over several frames, gentler in a wall jump.
+    const pivot = dt * (cutting ? (p.cut?.wall ? 9 : 15) : p.skid ? 10 : 34);
     p.angle += clamp(wrap(target - p.angle), -pivot, pivot);
   });
   crossGate(round, world);

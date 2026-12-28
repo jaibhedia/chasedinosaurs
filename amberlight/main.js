@@ -216,7 +216,7 @@ async function start() {
       const wall = actor.cut?.wall;
       const tilt = Math.abs(actor.roll) / wallTilt;
       // Feet on the outer face of the ice columns, which stand ~0.3 proud of the line.
-      const into = wall && (wall.phase === 'leap' || wall.phase === 'plant') ? 0.1 * tilt : 0;
+      const into = wall && wall.phase !== 'landed' ? 0.1 * tilt : 0;
       m.g.position.set(actor.x - (wall?.nx ?? 0) * into, y + actor.air, actor.z - (wall?.nz ?? 0) * into);
       // Positive roll puts the feet on the runner's right, leaning the body away.
       m.g.rotation.set(0, -actor.angle, actor.roll, 'YXZ');

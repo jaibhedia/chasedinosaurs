@@ -188,11 +188,15 @@ export function rig(model, mort, ground, stamp) {
     previousSpeed = 0,
     runner;
   const anchors = [null, null];
+  // Smoothed copy of the scripted wall-jump pose, and how far it has taken
+  // over from the stride (0 running, 1 fully scripted).
+  const script = { w: 0, bob: 0, pitch: 0, arms: 0, tail: 0, z: 0.12, lift: 0, rise: 0 };
   return function pose(player, dt, time, duel, index) {
     if (runner !== player) {
       runner = player;
       anchors.fill(null);
       amount = slope = launch = previousSpeed = 0;
+      Object.assign(script, { w: 0, bob: 0, pitch: 0, arms: 0, tail: 0, z: 0.12, lift: 0, rise: 0 });
     }
     const running = player.driving || !player.ice;
     const speed = player.speed;
@@ -231,7 +235,8 @@ export function rig(model, mort, ground, stamp) {
         pitch: 0.24 * (1 - u),
         arms: 0.85 * smooth(u, 0, 0.5),
         tail: 0.4 * (1 - u),
-        z: 0.55 - 0.75 * smooth(u, 0.2, 1),
+        // Push back off the crouch, then swing both feet forward to the wall.
+        z: 0.12 + 0.38 * smooth(u, 0, 0.3) - 0.7 * smooth(u, 0.35, 1),
         lift: 0.45 * Math.sin(Math.PI * u),
         rise: 0.05,
       };
@@ -262,21 +267,34 @@ export function rig(model, mort, ground, stamp) {
       jump = { bob: -0.24 * (1 - k / 0.16), pitch: -0.06 * (1 - k / 0.16), arms: 0, tail: 0 };
     }
     const scripted = jump?.z !== undefined;
-    const sway = scripted ? 0 : 1;
+    // Ease every scripted value between phases and blend the scripted legs
+    // in and out of the stride, so no single frame jumps.
+    const follow = 1 - Math.exp(-dt * 26);
+    for (const key of ['bob', 'pitch', 'arms', 'tail'])
+      script[key] += ((jump?.[key] ?? 0) - script[key]) * follow;
+    if (scripted)
+      for (const key of ['z', 'lift', 'rise'])
+        script[key] += (jump[key] - script[key]) * (script.w < 0.02 ? 1 : follow);
+    script.w += ((scripted ? 1 : 0) - script.w) * (1 - Math.exp(-dt * (scripted ? 24 : 11)));
+    const blend = script.w;
+    const sway = 1 - blend;
     // At speed the alternating run becomes a bound, like a cheetah's hind
     // legs: both feet strike almost together, then the body leaps. Mort keeps
     // a wider stagger, closer to a heavy half-bound.
-    const bound = smooth(drive, 0.3, 0.85) * (1 - scramble) * (1 - brace) * sway;
-    const stagger = 0.5 - (0.5 - (mort ? 0.11 : 0.055)) * bound;
+    // The leg timing never sees the wall-jump blend (that would jump the
+    // second leg through its cycle); only the body motion fades with it.
+    const gait = smooth(drive, 0.3, 0.85) * (1 - scramble) * (1 - brace);
+    const bound = gait * sway;
+    const stagger = 0.5 - (0.5 - (mort ? 0.11 : 0.055)) * gait;
     const stance = Math.min(
-      (mort ? 0.48 : 0.42) - 0.21 * bound,
+      (mort ? 0.48 : 0.42) - 0.21 * gait,
       ((mort ? 1.58 : 1.28) + 0.25 * drive) / stride,
     );
     const step = (t - stance / 2) * tau;
     // u = 0 at the centre of the shared support, 0.5 at the top of the leap.
     // Push-off stretches the body (u ≈ 0.25); the legs gather under the
     // curled spine before landing (u ≈ 0.75).
-    const u = (t - (stance - stagger * bound) / 2 + 2) % 1;
+    const u = (t - (stance - stagger * gait) / 2 + 2) % 1;
     const leap = Math.sin(u * tau);
     // Short compression on landing, a taller arc through the air.
     const vault = -Math.cos(u * tau);
@@ -302,7 +320,7 @@ export function rig(model, mort, ground, stamp) {
       0.04 * drive -
       0.14 * brace -
       0.1 * scramble +
-      (jump?.bob ?? 0) -
+      script.bob -
       0.085 * dive -
       0.075 * Math.abs(launch) +
       0.018 * Math.sin(time * (mort ? 2.2 : 3)) * (1 - amount);
@@ -336,7 +354,7 @@ export function rig(model, mort, ground, stamp) {
       (mort ? 0.14 : 0.2) * gather +
       0.3 * brace -
       0.16 * scramble +
-      (jump?.pitch ?? 0) -
+      script.pitch -
       0.115 * launch -
       0.13 * dive -
       0.07 * strike;
@@ -351,24 +369,23 @@ export function rig(model, mort, ground, stamp) {
         phase = (t + i * stagger) % 1;
       // A braced foot stays on the ice whatever the cycle was doing; in a
       // wall jump both feet share the scripted lift.
-      const swing = scripted ? jump.lift : Math.max(0, (phase - stance) / (1 - stance)) * (1 - brace);
+      const strideSwing = Math.max(0, (phase - stance) / (1 - stance)) * (1 - brace);
+      const swing = strideSwing + (script.lift - strideSwing) * blend;
       const reach = (stride * stance) / 2;
-      const sweep = swing
-        ? reach * Math.cos(Math.PI * swing) +
-          ((mort ? 0.17 : 0.28) + 0.2 * drive + (mort ? 0.32 : 0.46) * bound) * Math.sin(tau * swing)
+      const sweep = strideSwing
+        ? reach * Math.cos(Math.PI * strideSwing) +
+          ((mort ? 0.17 : 0.28) + 0.2 * drive + (mort ? 0.32 : 0.46) * gait) * Math.sin(tau * strideSwing)
         : stride * phase - reach;
       const side = i ? -0.326 : 0.348;
       const outside = side * player.bank < 0;
-      let z = scripted
-          ? jump.z
-          : 0.105 +
-            amount * sweep * (1 - 0.46 * scramble) * (1 - brace) +
-            (outside ? 0.32 : -0.12) * scramble,
+      let z =
+          0.105 + amount * sweep * (1 - 0.46 * scramble) * (1 - brace) + (outside ? 0.32 : -0.12) * scramble,
         // Braced feet splay out toward the slide.
         lateral = scramble * (side * 0.58 - player.bank * 0.23) + brace * (side * 0.22 - drift * 0.42);
       // Pin the ball of the foot in the world through stance. Release it
       // early on a hard pivot rather than stretching the leg across the body.
-      if (swing || !running || player.speed < 0.3 || scramble > 0.15 || brace > 0.1 || lifted || scripted)
+      // A planted foot stays planted into the crouch; it lets go at take-off.
+      if (strideSwing || !running || player.speed < 0.3 || scramble > 0.15 || brace > 0.1 || lifted)
         anchors[i] = null;
       else if (!anchors[i]) {
         const x = player.x + modelScale * (c * side - s * (z - 0.17));
@@ -387,11 +404,16 @@ export function rig(model, mort, ground, stamp) {
       }
       // Off the ground the terrain no longer applies: on the wall the feet
       // sit at the body's own ground plane; in the air they tuck up.
-      const rise = lifted
-        ? (jump?.rise ?? 0)
+      // Blend the stride (planted or not) into the scripted leg path.
+      z += (script.z - z) * blend;
+      lateral *= 1 - blend;
+      const floor = lifted
+        ? 0
         : (sample((side + lateral) * modelScale, (z - 0.17) * modelScale) - g.position.y) / modelScale;
+      const rise = floor + script.rise * blend;
+      const stepAmount = amount * (1 - 0.25 * scramble);
       const rest = binds[i],
-        to = legPose(swing, scripted ? 1 : amount * (1 - 0.25 * scramble), bob, z, rise, mort, drive);
+        to = legPose(swing, stepAmount + (1 - stepAmount) * blend, bob, z, rise, mort, drive);
       soles[i].position.set(side + lateral, rise + 0.02, z - 0.17);
       soles[i].material.opacity = lifted ? 0 : 0.92 * (1 - amount * Math.sin(swing * Math.PI));
       soles[i].rotation.copy(shade.rotation);
@@ -415,7 +437,7 @@ export function rig(model, mort, ground, stamp) {
           // Flail on the brace, windmill through the wheel-spin, reach for a landing.
           0.85 * brace +
           0.7 * scramble * Math.sin(phase * tau * 2) +
-          (jump?.arms ?? 0) -
+          script.arms -
           drive * (mort ? 0.16 : 0.48) * (1 - 0.55 * bound) +
           strike * 1.55 -
           0.45 * dive,
@@ -442,7 +464,7 @@ export function rig(model, mort, ground, stamp) {
         // A negative pitch lifts the tail, as the counterweight in a wall jump.
         new T.Euler(
           0.46 * slope -
-            ((jump?.tail ?? 0) * j) / 3 -
+            (script.tail * j) / 3 -
             0.077 * drive * Math.sin(tau * t - 0.48 * j) * (1 - bound) -
             (mort ? 0.09 : 0.13) * bound * Math.sin(u * tau - 0.55 * j),
           bend,

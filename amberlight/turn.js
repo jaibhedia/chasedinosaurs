@@ -24,9 +24,14 @@ export const wallTilt = 1.05;
 export const crouchTime = 0.1;
 export const leapTime = 0.14;
 export const plantTime = 0.12;
-const wallHeight = 0.55;
+const wallHeight = 0.42;
 const jumpAngle = 0.84;
-const gravity = 22;
+const gravity = 26;
+// Every quantity hands over continuously between phases: the approach
+// bends onto the wall line through the crouch, the tilt starts in the
+// crouch, the speed builds through the plant and the push-off turns the
+// line over a few frames rather than in one.
+const turnOff = 0.15;
 const standOff = 0.42;
 export const landFade = 0.6;
 
@@ -45,6 +50,7 @@ export function steering() {
     air: 0,
     roll: 0,
     wallSide: 0,
+    steerLock: 0,
   };
 }
 
@@ -75,12 +81,14 @@ function mount(p, face, steer) {
     tz,
     run: Math.max(Math.abs(p.vx * tx + p.vz * tz), 0.6 * speed, 4.5),
     entry: speed,
+    approach: Math.atan2(p.vx, -p.vz),
+    jumpSpeed: 0,
+    jumpHeading: 0,
     phase: 'crouch',
     planted: null,
     phaseAt: 0,
-    vx: 0,
-    vz: 0,
     vy: 0,
+    offFrom: 0,
     heading: Math.atan2(tx, -tz),
     // Which side of the body the wall is on: +1 right, -1 left.
     side: Math.sign(tz * nx - tx * nz) || 1,
@@ -88,7 +96,12 @@ function mount(p, face, steer) {
 }
 
 export function steerRunner(p, command, world, dt) {
-  const { yaw, forward = 0, steer = 0, drift: holding = false } = command;
+  const { yaw, forward = 0, drift: holding = false } = command;
+  // A wall jump is triggered with a direction held. Ignore that same
+  // direction afterwards until it is let go, so the landing runs straight on
+  // instead of carving away the moment control returns.
+  if (p.steerLock && Math.sign(command.steer ?? 0) !== p.steerLock) p.steerLock = 0;
+  const steer = p.steerLock ? 0 : (command.steer ?? 0);
   p.viewTurn = 0;
   p.skid = p.slide = p.spin = 0;
   p.cutPace = 1;
@@ -143,8 +156,9 @@ export function steerRunner(p, command, world, dt) {
       launchFrac: 1,
     };
     p.buffer = 0;
-    p.bank = side;
+    p.bank = climb ? 0 : side;
     p.course = cut.target;
+    if (climb) p.steerLock = Math.sign(command.steer ?? 0);
   }
   const age = cut?.age ?? Infinity;
   const launched = cut ? cut.launchedAt >= 0 : false;
@@ -202,7 +216,7 @@ export function steerRunner(p, command, world, dt) {
     sliding = !launched;
     if (chasing) p.course = cut.target;
   }
-  const intent = blocked ? 0 : sliding ? cut.side : steer;
+  const intent = blocked ? 0 : sliding ? (cut.wall ? 0 : cut.side) : steer;
   p.bank += (intent - p.bank) * (1 - Math.exp(-dt * (intent === 0 ? 16 : 7)));
   // Lead with a lean. A held key traces an arc; releasing it settles on the
   // new heading instead of snapping back to an axis.
@@ -268,76 +282,102 @@ function wallMotion(p, cut, pace, dt, world) {
     w.phaseAt = cut.age;
     t = 0;
   };
+  // The tilt starts late in the crouch and is complete as the feet land.
+  const tiltIn = ease(clamp(cut.age / (crouchTime + leapTime), 0, 1));
   if (w.phase !== 'air') {
     // Track the face round its curve, keeping the same running direction.
     const face = world?.iceFace?.(p);
     const near = face && Math.hypot(p.x - face.x, p.z - face.z) < 1;
     if (near) {
-      w.face = face;
-      w.nx = face.nx;
-      w.nz = face.nz;
+      // The wall outline is a polygon; ease the line round its corners.
+      const k = 1 - Math.exp(-dt * 18);
       const sign = -face.nz * w.tx + face.nx * w.tz < 0 ? -1 : 1;
-      w.tx = -face.nz * sign;
-      w.tz = face.nx * sign;
+      let nx = w.nx + (face.nx - w.nx) * k,
+        nz = w.nz + (face.nz - w.nz) * k;
+      const len = Math.hypot(nx, nz);
+      nx /= len;
+      nz /= len;
+      w.face = face;
+      w.nx = nx;
+      w.nz = nz;
+      w.tx = -nz * sign;
+      w.tz = nx * sign;
       w.side = Math.sign(w.tz * w.nx - w.tx * w.nz) || w.side;
     }
     const gap = Math.hypot(p.x - w.face.x, p.z - w.face.z) - standOff;
-    let pull = 0;
+    const along = Math.atan2(w.tx, -w.tz);
+    let heading = along,
+      speed = w.run,
+      pull = 0;
     if (w.phase === 'crouch') {
-      // Load the hind legs, still carried along by the approach.
-      p.air = p.roll = 0;
-      w.run *= Math.exp(-dt * 1.2);
+      // Load the hind legs while the approach bends onto the wall line.
+      const u = ease(Math.min(1, t / crouchTime));
+      heading = w.approach + wrap(along - w.approach) * u;
+      speed = w.entry + (w.run - w.entry) * u;
+      p.air = 0;
+      p.roll = w.side * wallTilt * tiltIn;
       if (t >= crouchTime) next('leap');
     }
     if (w.phase === 'leap') {
       // Up and across onto the face, tilting into it on the way.
       const u = Math.min(1, t / leapTime);
-      p.air = wallHeight * Math.sin((u * Math.PI) / 2);
-      p.roll = w.side * wallTilt * ease(u);
-      pull = gap / Math.max(dt, leapTime - t);
+      p.air = wallHeight * ease(u);
+      p.roll = w.side * wallTilt * tiltIn;
+      pull = clamp(gap * 10, -2, 2);
       if (t >= leapTime) {
         next('plant');
         w.planted = w.face;
+        w.jumpSpeed = clamp(Math.max(w.run, w.entry) * 1.05, 4.5, pace * 1.3);
+        const c = Math.cos(jumpAngle),
+          s = Math.sin(jumpAngle);
+        w.jumpHeading = Math.atan2(w.tx * c + w.nx * s, -(w.tz * c + w.nz * s));
       }
     }
     if (w.phase === 'plant') {
-      // A split second with both feet on the wall.
+      // A split second with both feet on the wall, loading the push.
+      const u = ease(Math.min(1, t / plantTime));
       p.air = wallHeight;
       p.roll = w.side * wallTilt;
-      pull = gap / Math.max(dt, 0.05);
+      speed = w.run + (w.jumpSpeed - w.run) * u;
+      pull = clamp(gap * 10, -2, 2);
       if (t >= plantTime || !near) {
-        const c = Math.cos(jumpAngle),
-          s = Math.sin(jumpAngle);
-        const speed = clamp(Math.max(w.run, w.entry) * 1.05, 4.5, pace * 1.3);
-        w.vx = (w.tx * c + w.nx * s) * speed;
-        w.vz = (w.tz * c + w.nz * s) * speed;
         // Lift just enough that the hop lands exactly one step later.
         w.vy = ((gravity * stepTime * stepTime) / 2 - p.air) / stepTime;
         w.jumped = w.face;
-        cut.target = Math.atan2(w.vx, -w.vz);
+        w.offFrom = along;
         next('air');
       }
     }
     if (w.phase !== 'air') {
-      cut.target = Math.atan2(w.tx, -w.tz);
-      p.vx = w.tx * w.run - w.nx * pull;
-      p.vz = w.tz * w.run - w.nz * pull;
+      cut.target = heading;
+      p.vx = Math.sin(heading) * speed - w.nx * pull;
+      p.vz = -Math.cos(heading) * speed - w.nz * pull;
+      // Never drive the runner into the face.
+      const into = p.vx * w.nx + p.vz * w.nz;
+      if (gap <= 0 && into < 0) {
+        p.vx -= into * w.nx;
+        p.vz -= into * w.nz;
+      }
       p.driving = true;
       return true;
     }
   }
-  // In the air: a ballistic hop with the body righting itself, then land.
-  p.vx = w.vx;
-  p.vz = w.vz;
+  // In the air: the line swings off the wall over a few frames, the body
+  // rights itself and the hop lands one step after the push.
+  const off = cut.age - w.phaseAt;
+  const heading = w.offFrom + wrap(w.jumpHeading - w.offFrom) * ease(Math.min(1, off / turnOff));
+  cut.target = heading;
+  p.vx = Math.sin(heading) * w.jumpSpeed;
+  p.vz = -Math.cos(heading) * w.jumpSpeed;
   p.air += w.vy * dt;
   w.vy -= gravity * dt;
-  p.roll = w.side * wallTilt * (1 - ease(Math.min(1, (cut.age - w.phaseAt) / 0.16)));
+  p.roll = w.side * wallTilt * (1 - ease(Math.min(1, off / stepTime)));
   p.driving = true;
   if (p.air <= 0) {
     p.air = p.roll = 0;
     next('landed');
     cut.launchedAt = cut.age;
-    cut.launchFrac = Math.hypot(w.vx, w.vz) / pace;
+    cut.launchFrac = w.jumpSpeed / pace;
   }
   return true;
 }
