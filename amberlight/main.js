@@ -213,10 +213,11 @@ async function start() {
       // On a wall the body tilts about the feet, which are set against the face.
       const wall = actor.cut?.wall;
       const tilt = Math.abs(actor.roll) / wallTilt;
-      const into = wall && wall.phase !== 'air' ? 0.26 * tilt : 0;
+      // Feet on the outer face of the ice columns, which stand ~0.3 proud of the line.
+      const into = wall && wall.phase !== 'air' ? 0.1 * tilt : 0;
       m.g.position.set(actor.x - (wall?.nx ?? 0) * into, y + actor.air, actor.z - (wall?.nz ?? 0) * into);
-      // The model's local axes mirror the simulation's, so the roll inverts.
-      m.g.rotation.set(0, -actor.angle, -actor.roll, 'YXZ');
+      // Positive roll puts the feet on the runner's right, leaning the body away.
+      m.g.rotation.set(0, -actor.angle, actor.roll, 'YXZ');
       const step = poses[i](actor, dt, time, game.duel, i);
       const pulse = actor.entering ? 1 - actor.entering : actor.warp / exitTime;
       if (!reduced.matches) {

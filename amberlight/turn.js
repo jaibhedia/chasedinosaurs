@@ -16,17 +16,17 @@ const maxSlip = 1.75;
 const maxTurn = 3.3;
 const scrambleAccel = 7;
 // Wall jump, like a wall run in a platformer: on contact the runner leaps
-// onto the face, body tilted and feet on it, runs along it while the key is
-// held, then springs back down to the ground at an angle off the wall and
-// lands running at speed. A tap is a quick touch-and-go.
+// onto the face, body tilted and feet on it, takes exactly two steps along
+// it, then springs off at an angle and lands one step later, running at
+// speed. A step is one footfall of the full-speed run.
 export const contactReach = 0.62;
-export const mountTime = 0.14;
+export const stepTime = 0.22;
+export const mountTime = 0.12;
 export const wallTilt = 1.05;
-const wallHold = 0.7;
-const minRun = 0.08;
+const wallSteps = 2;
+const wallHeight = 0.5;
 const jumpAngle = 0.84;
-const jumpLift = 2.2;
-const gravity = 18;
+const gravity = 22;
 const standOff = 0.42;
 export const landFade = 0.6;
 
@@ -277,24 +277,26 @@ function wallMotion(p, cut, pace, dt, world) {
       w.side = Math.sign(w.tz * w.nx - w.tx * w.nz) || w.side;
     }
     if (w.phase === 'mount') {
-      p.air = 0.72 * ease(Math.min(1, t / mountTime));
+      p.air = wallHeight * ease(Math.min(1, t / mountTime));
       p.roll = w.side * wallTilt * ease(Math.min(1, t / mountTime));
       if (t >= mountTime) {
         w.phase = 'run';
         w.phaseAt = cut.age;
       }
     } else {
+      const runTime = wallSteps * stepTime - mountTime;
       w.run *= Math.exp(-dt * 0.35);
-      p.air = Math.max(0.2, 0.72 - 0.45 * (t / wallHold) ** 2);
+      p.air = wallHeight - 0.08 * Math.min(1, t / runTime);
       p.roll = w.side * wallTilt;
-      if ((!cut.holding && t >= minRun) || t >= wallHold || !near || w.run < 2) {
+      if (t >= runTime || !near || w.run < 2) {
         // Spring off: back down to the ground at an angle off the wall.
         const c = Math.cos(jumpAngle),
           s = Math.sin(jumpAngle);
         const speed = clamp(Math.max(w.run, w.entry) * 1.05, 4.5, pace * 1.3);
         w.vx = (w.tx * c + w.nx * s) * speed;
         w.vz = (w.tz * c + w.nz * s) * speed;
-        w.vy = jumpLift;
+        // Lift just enough that the hop lands exactly one step later.
+        w.vy = ((gravity * stepTime * stepTime) / 2 - p.air) / stepTime;
         w.phase = 'air';
         w.phaseAt = cut.age;
         w.jumped = w.face;

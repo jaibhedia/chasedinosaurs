@@ -177,22 +177,24 @@ test('a wall jump only starts on contact; short of the wall the input drifts int
   assert.ok(p.cut && !p.cut.wall);
 });
 
-test('a tap leaps onto the face tilted, then jumps back down and lands running at speed', () => {
+test('two steps tilted on the face, one step in the air, then running at speed', () => {
   const { seen, air, roll, speed, away } = wallRun(5.66, -5.66, 2);
+  const step = 0.22;
   assert.equal(seen.mount, 0);
-  assert.ok(seen.air < 0.3 && seen.landed < 0.8);
-  assert.ok(air > 0.6 && air < 1);
+  assert.ok(Math.abs(seen.air - 2 * step) < 0.012);
+  assert.ok(Math.abs(seen.landed - seen.air - step) < 0.012);
+  assert.ok(air > 0.4 && air < 0.6);
   assert.ok(roll > 0.95);
   assert.ok(speed > 8 * 0.95);
   assert.ok(away > 0.4);
 });
 
-test('holding the key runs along the wall before the jump', () => {
+test('holding the key does not lengthen the wall run or the jump', () => {
   const tap = wallRun(5.66, -5.66, 2),
     hold = wallRun(5.66, -5.66, 200);
-  assert.ok(hold.seen.air - hold.seen.run > 0.6);
-  assert.ok(hold.along > 2.5 && hold.along > tap.along * 3);
-  assert.ok(hold.speed > 7);
+  assert.equal(hold.seen.air, tap.seen.air);
+  assert.equal(hold.seen.landed, tap.seen.landed);
+  assert.ok(Math.abs(hold.along - tap.along) < 0.01);
 });
 
 test('the approach decides the run: a square hit runs slower along the wall than a glancing one', () => {
