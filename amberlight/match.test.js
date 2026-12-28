@@ -124,55 +124,98 @@ function approach(vx, vz, gap = 0.45) {
   p.driving = true;
   return { game, world, control, p, face };
 }
-const kickOff = (i) => ({ steer: 1, drift: i < 3, cut: i === 0 });
-function kickSpeed(vx, vz) {
-  const { game, world, control, p } = approach(vx, vz);
-  control.at = kickOff;
-  for (let i = 0; i < 30 && !(p.cut?.kick && p.cut.launchedAt >= 0); i++) carve(game, world, 1, control);
-  return { out: Math.hypot(p.vx, p.vz), cut: p.cut };
+// Counts its own ticks, so it works however many ticks each carve() runs.
+function wallJump(hold) {
+  let n = 0;
+  return () => {
+    const i = n++;
+    return { steer: 1, drift: i < hold, cut: i === 0 };
+  };
+}
+// Follow a wall jump from the press to the landing, recording each phase.
+function wallRun(vx, vz, hold) {
+  const { game, world, control, p, face } = approach(vx, vz);
+  control.at = wallJump(hold);
+  /** @type {Record<string, number>} */
+  const seen = {};
+  const track = { air: 0, roll: 0, start: null, along: 0, speed: 0, away: 0 };
+  for (let i = 0; i < 200; i++) {
+    carve(game, world, 1, control);
+    const w = p.cut?.wall;
+    if (!w) break;
+    seen[w.phase] ??= i / 90;
+    track.air = Math.max(track.air, p.air);
+    track.roll = Math.max(track.roll, Math.abs(p.roll));
+    if (w.phase === 'run') {
+      track.start ??= { x: p.x, z: p.z };
+      track.along = Math.hypot(p.x - track.start.x, p.z - track.start.z);
+    }
+    if (w.phase === 'landed') {
+      // Measure against the face where the feet left it; walls curve.
+      const off = w.jumped ?? face;
+      track.speed = Math.hypot(p.vx, p.vz);
+      track.away = (p.vx * off.nx + p.vz * off.nz) / track.speed;
+      break;
+    }
+  }
+  return { seen, ...track, p, game };
 }
 
-test('a wall kick only fires on contact; short of the wall the input drifts into it, then kicks', () => {
+test('a wall jump only starts on contact; short of the wall the input drifts into it, then climbs', () => {
   {
     const { game, world, control, p } = approach(0, -7, 1.3);
     control.at = (i) => ({ steer: 1, drift: true, cut: i === 0 });
     carve(game, world, 1, control);
-    assert.ok(p.cut && !p.cut.kick);
+    assert.ok(p.cut && !p.cut.wall);
     carve(game, world, 30, control);
-    assert.ok(p.cut?.kick);
+    assert.ok(p.cut?.wall);
   }
   // Without a direction, a press at the wall only drifts.
   const { game, world, control, p } = approach(0, -7);
   control.at = (i) => ({ drift: true, cut: i === 0 });
   carve(game, world, 1, control);
-  assert.ok(p.cut && !p.cut.kick);
+  assert.ok(p.cut && !p.cut.wall);
 });
 
-test('the kick follows the approach: glancing runs keep their pace, square hits rebound slower', () => {
-  const fastSquare = kickSpeed(0, -8),
-    slowSquare = kickSpeed(0, -3),
-    glancing = kickSpeed(5.66, -5.66);
-  for (const k of [fastSquare, slowSquare, glancing]) assert.ok(k.cut?.kick);
-  assert.ok(fastSquare.out < 7.5 && fastSquare.out > slowSquare.out);
-  assert.ok(glancing.out > 7.6 && glancing.out < 9);
-  assert.ok(fastSquare.cut.kick.plant > glancing.cut.kick.plant);
-  // Square on it comes back the way it came; glancing peels off along the wall.
-  assert.ok(Math.cos(fastSquare.cut.target - Math.PI) > 0.7);
-  assert.ok(Math.abs(wrapAngle(glancing.cut.target - Math.PI / 4)) < 1.2);
+test('a tap leaps onto the face tilted, then jumps back down and lands running at speed', () => {
+  const { seen, air, roll, speed, away } = wallRun(5.66, -5.66, 2);
+  assert.equal(seen.mount, 0);
+  assert.ok(seen.air < 0.3 && seen.landed < 0.8);
+  assert.ok(air > 0.6 && air < 1);
+  assert.ok(roll > 0.95);
+  assert.ok(speed > 8 * 0.95);
+  assert.ok(away > 0.4);
 });
 
-test('after a kick the runner clears the wall and settles back to its normal pace', () => {
-  const { game, world, control, p, face } = approach(5.66, -5.66);
-  control.at = kickOff;
-  carve(game, world, 60, control);
-  const off = (p.x - face.x) * face.nx + (p.z - face.z) * face.nz;
-  assert.ok(off > 1.5);
-  control.at = undefined;
-  carve(game, world, 60, control);
-  assert.equal(p.cut, null);
+test('holding the key runs along the wall before the jump', () => {
+  const tap = wallRun(5.66, -5.66, 2),
+    hold = wallRun(5.66, -5.66, 200);
+  assert.ok(hold.seen.air - hold.seen.run > 0.6);
+  assert.ok(hold.along > 2.5 && hold.along > tap.along * 3);
+  assert.ok(hold.speed > 7);
 });
 
-test('pillars, trunks and halls are kick surfaces too', () => {
+test('the approach decides the run: a square hit runs slower along the wall than a glancing one', () => {
+  const glancing = wallRun(5.66, -5.66, 200),
+    square = wallRun(0, -7.5, 200);
+  assert.ok(square.along < glancing.along);
+  assert.ok(square.speed > 6);
+});
+
+test('up on a wall or in the air the runner cannot be grabbed', () => {
+  const { game, world, control, p } = approach(5.66, -5.66);
+  const mort = game.players[1];
+  Object.assign(game, { owner: 0, lock: 0, think: 10 });
+  mort.cooldown = 9;
+  control.at = wallJump(200);
+  carve(game, world, 20, control);
+  assert.ok(p.cut?.wall && p.air > 0.25);
+  Object.assign(mort, { x: p.x + 1.2 * p.cut.wall.nx, z: p.z + 1.2 * p.cut.wall.nz, vx: 0, vz: 0 });
+  carve(game, world, 1, control);
+  assert.equal(game.canGrab, false);
+});
+
+test('pillars, trunks and halls can be run on too', () => {
   const game = newRound(12),
     world = arena(field),
     control = { yaw: 0 };
@@ -181,10 +224,11 @@ test('pillars, trunks and halls are kick surfaces too', () => {
   const post = field.walls.find((o) => field.edge(o.x, o.z + o.r + 1).distance > 1.2 && o.r < 0.6);
   Object.assign(p, { x: post.x + post.r + 0.3, z: post.z + 0.25, vz: -7, angle: 0, speed: 7, driving: true });
   assert.equal(field.iceFace(p).ice, false);
-  control.at = kickOff;
+  control.at = wallJump(2);
   carve(game, world, 1, control);
-  assert.ok(p.cut?.kick);
-  assert.ok(p.cut.target > 0 && p.cut.target < 1.6);
+  assert.ok(p.cut?.wall);
+  carve(game, world, 80, control);
+  assert.ok(p.speed > 5);
 });
 
 test('a direct run wins the pickup, Mort pursues, scores and stops at the buzzer', () => {

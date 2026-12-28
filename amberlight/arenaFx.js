@@ -39,8 +39,16 @@ export function turnMarks(stage, ground) {
     }),
   );
   tracks.frustumCulled = false;
-  const dent = wallDent(stage, ground);
-  // A pulsing target on the surface whenever a kick is available.
+  // One mark where the feet land on the face, one where they spring off.
+  const landDent = wallDent(stage, ground),
+    springDent = wallDent(stage, ground);
+  // Off the ground the model's contact shadow hides; this one stays below.
+  const shadow = mesh(
+    stage,
+    new T.CircleGeometry(0.5, 24).rotateX(-PI / 2),
+    new T.MeshBasicMaterial({ color: 0x02111c, map: blur, transparent: true, depthWrite: false }),
+  );
+  // A pulsing target on the surface whenever a wall run is available.
   const marker = group(stage);
   // Drawn over the runner: from the chase camera Doux usually stands between
   // the lens and the wall he is about to use.
@@ -98,8 +106,10 @@ export function turnMarks(stage, ground) {
     last = null,
     cursor = 0,
     previous = Infinity,
-    dented = null,
-    dentClock = 0,
+    landedOn = null,
+    landClock = 0,
+    sprangFrom = null,
+    springClock = 0,
     clock = 0;
   return (p, time, dt = 0) => {
     if (runner !== p) {
@@ -107,19 +117,30 @@ export function turnMarks(stage, ground) {
       last = null;
       born.fill(-10);
       life.fill(0);
-      dented = null;
+      landedOn = sprangFrom = null;
     }
     const cut = p.cut;
     const age = cut?.age ?? Infinity;
-    const face = cut?.kick?.face;
+    const w = cut?.wall;
     const y = ground(p);
-    // The dent forms as the foot slams into the face and outlives the kick.
-    if (face && cut.launchedAt >= 0 && face !== dented) {
-      dented = face;
-      dentClock = 0;
+    if (w && w.first !== landedOn) {
+      landedOn = w.first;
+      landClock = 0;
     }
-    dentClock += dt;
-    dent(dented, dentClock, dt, emit);
+    if (w?.jumped && w.jumped !== sprangFrom) {
+      sprangFrom = w.jumped;
+      springClock = 0;
+    }
+    landClock += dt;
+    springClock += dt;
+    landDent(landedOn, landClock, dt, emit);
+    springDent(sprangFrom, springClock, dt, emit);
+    shadow.visible = p.air > 0.02;
+    if (shadow.visible) {
+      shadow.position.set(p.x, y + 0.02, p.z);
+      shadow.scale.setScalar(Math.max(0.45, 1 - 0.6 * p.air));
+      shadow.material.opacity = 0.42 - 0.2 * Math.min(1, p.air);
+    }
     const target = !cut && p.brace;
     marker.visible = !!target;
     if (target) {
@@ -134,17 +155,37 @@ export function turnMarks(stage, ground) {
       ring.material.opacity = 0.55 + 0.4 * pulse;
       halo.material.opacity = 0.25 + 0.35 * pulse;
     }
-    // Wall impact: shards and a white flash the moment the foot springs off.
-    const kickAt = cut?.kick ? cut.kick.plant : Infinity;
-    flash.visible = !!face && age >= kickAt && age < kickAt + 0.3;
+    // Frost kicked off the face by each step of the wall run.
+    if (w && (w.phase === 'mount' || w.phase === 'run')) {
+      clock += dt;
+      while (clock > 0.035) {
+        clock -= 0.035;
+        emit(
+          w.face.x + w.nx * 0.12 + range(-0.15, 0.15),
+          y + p.air * 0.9 + range(-0.1, 0.25),
+          w.face.z + w.nz * 0.12 + range(-0.15, 0.15),
+          w.nx * range(0.4, 1.4) - w.tx * range(0.5, 1.5),
+          range(0, 1.4),
+          w.nz * range(0.4, 1.4) - w.tz * range(0.5, 1.5),
+          0.7,
+          0.95,
+          1,
+          range(0.35, 0.6),
+        );
+      }
+    }
+    // A white flash where the feet leave the wall.
+    const sprung = w && w.phase !== 'mount' && w.phase !== 'run' ? age - w.phaseAt : Infinity;
+    flash.visible = !!w?.jumped && w.phase === 'air' && sprung < 0.25;
     if (flash.visible) {
-      const u = (age - kickAt) / 0.3;
-      flash.position.set(face.x + face.nx * 0.2, elevation(face.x, face.z) + 0.62, face.z + face.nz * 0.2);
-      flash.scale.setScalar(0.4 + 1.6 * u);
-      flash.material.opacity = 0.8 * (1 - u);
+      const u = sprung / 0.25;
+      const f = w.jumped;
+      flash.position.set(f.x + f.nx * 0.2, elevation(f.x, f.z) + 0.8, f.z + f.nz * 0.2);
+      flash.scale.setScalar(0.4 + 1.4 * u);
+      flash.material.opacity = 0.7 * (1 - u);
     }
     // Drift: claws throw snow along the slide, then a puff on the launch.
-    if (cut && !face && cut.launchedAt < 0 && p.speed > 0.6) {
+    if (cut && !w && cut.launchedAt < 0 && p.speed > 0.6) {
       clock += dt;
       while (clock > 0.006) {
         clock -= 0.006;
@@ -165,9 +206,10 @@ export function turnMarks(stage, ground) {
         );
       }
     }
-    if (cut && !face && previous < 0 && cut.launchedAt >= 0)
-      for (let i = 0; i < 18; i++) {
-        const a = cut.target + PI + range(-0.9, 0.9);
+    // Leaving a drift throws powder back; landing a wall jump rings it out.
+    if (cut && previous < 0 && cut.launchedAt >= 0)
+      for (let i = 0; i < (w ? 26 : 18); i++) {
+        const a = w ? range(0, 2 * PI) : cut.target + PI + range(-0.9, 0.9);
         emit(
           p.x,
           y + 0.05,

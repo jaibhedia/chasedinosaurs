@@ -208,20 +208,19 @@ export function rig(model, mort, ground, stamp) {
     const cut = player.cut;
     // Drift: both feet brace toward the old line while the body swings round,
     // then the legs spin in place before the launch.
-    const drift = cut && !cut.kick ? cut.side : 0;
+    const drift = cut && !cut.wall ? cut.side : 0;
     const brace = drift ? player.slide * amount : 0;
     const scramble = Math.max(player.spin, drift ? player.skid * 0.35 : 0) * amount;
-    // Wall kick: leap at the face, plant the near foot on it, then spring off.
-    const kickAge = cut?.kick ? cut.age : Infinity;
-    const plantTime = cut?.kick?.plant ?? 0;
-    const plant = smooth(kickAge, 0, 0.05) * (1 - smooth(kickAge, plantTime, plantTime + 0.2));
-    const kick = kickAge >= plantTime ? Math.sin(Math.PI * Math.min(1, (kickAge - plantTime) / 0.36)) : 0;
-    const face = cut?.kick?.face;
-    const wall = face ? Math.sign(-c * face.nx - s * face.nz) || 1 : 0;
+    // Wall jump: on the face the body is tilted (by the caller) and the legs
+    // run along it with the feet at the local ground plane; in the air they
+    // tuck under while the forearms reach for the landing.
+    const lifted = player.air > 0.02;
+    const onWall = cut?.wall && (cut.wall.phase === 'mount' || cut.wall.phase === 'run') ? 1 : 0;
+    const hop = cut?.wall?.phase === 'air' ? 1 : 0;
     // At speed the alternating run becomes a bound, like a cheetah's hind
     // legs: both feet strike almost together, then the body leaps. Mort keeps
     // a wider stagger, closer to a heavy half-bound.
-    const bound = smooth(drive, 0.3, 0.85) * (1 - scramble) * (1 - brace) * (1 - plant);
+    const bound = smooth(drive, 0.3, 0.85) * (1 - scramble) * (1 - brace) * (1 - onWall) * (1 - hop);
     const stagger = 0.5 - (0.5 - (mort ? 0.11 : 0.055)) * bound;
     const stance = Math.min(
       (mort ? 0.48 : 0.42) - 0.21 * bound,
@@ -254,14 +253,15 @@ export function rig(model, mort, ground, stamp) {
       0.04 * drive -
       0.14 * brace -
       0.1 * scramble +
-      0.34 * plant +
-      0.24 * kick -
+      0.1 * hop -
       0.085 * dive -
       0.075 * Math.abs(launch) +
       0.018 * Math.sin(time * (mort ? 2.2 : 3)) * (1 - amount);
     const sample = (x, z) => ground({ x: player.x + c * x - s * z, z: player.z + s * x + c * z });
     const incline = Math.atan2(sample(0, -0.35) - sample(0, 0.35), 0.7);
     shade.rotation.set(-Math.PI / 2 + incline, 0, Math.atan2(sample(0.3, 0) - sample(-0.3, 0), 0.6), 'ZXY');
+    // The contact shadow lives on the model; a separate ground blob takes over in the air.
+    shade.visible = !lifted;
     slope += (T.MathUtils.clamp(incline, -0.36, 0.36) - slope) * (1 - Math.exp(-dt * 13));
     // Load the supporting hip, then let the shoulders and tail counter-rotate.
     // Move the upper leg with the hip; the foot anchors stay in world space.
@@ -270,9 +270,8 @@ export function rig(model, mort, ground, stamp) {
     const lean =
       bank * 0.053 +
       player.bank * 0.11 * scramble +
-      // Lean back against the slide, and away from the wall on a plant.
-      drift * 0.46 * brace -
-      wall * 0.5 * plant +
+      // Lean back against the slide.
+      drift * 0.46 * brace +
       weight * (mort ? 0.091 : 0.057) +
       player.stumble * 1.05 * (c * player.pushX + s * player.pushZ);
     const twist =
@@ -286,8 +285,7 @@ export function rig(model, mort, ground, stamp) {
       (mort ? 0.14 : 0.2) * gather +
       0.3 * brace -
       0.16 * scramble +
-      0.1 * plant -
-      0.2 * kick -
+      0.12 * hop -
       0.115 * launch -
       0.13 * dive -
       0.07 * strike;
@@ -309,20 +307,16 @@ export function rig(model, mort, ground, stamp) {
         : stride * phase - reach;
       const side = i ? -0.326 : 0.348;
       const outside = side * player.bank < 0;
-      const near = wall && Math.sign(side) === wall;
       let z =
           0.105 +
-          amount * sweep * (1 - 0.46 * scramble) * (1 - brace) * (1 - plant) +
+          amount * sweep * (1 - 0.46 * scramble) * (1 - brace) * (1 - 0.7 * hop) +
           (outside ? 0.32 : -0.12) * scramble -
-          (near ? 0.2 : -0.35) * plant,
-        // Braced feet splay out toward the slide; the near foot reaches the wall.
-        lateral =
-          scramble * (side * 0.58 - player.bank * 0.23) +
-          brace * (side * 0.22 - drift * 0.42) +
-          (near ? wall * 0.62 : 0) * plant;
+          0.15 * hop,
+        // Braced feet splay out toward the slide.
+        lateral = scramble * (side * 0.58 - player.bank * 0.23) + brace * (side * 0.22 - drift * 0.42);
       // Pin the ball of the foot in the world through stance. Release it
       // early on a hard pivot rather than stretching the leg across the body.
-      if (swing || !running || player.speed < 0.3 || scramble > 0.15 || brace > 0.1 || plant > 0.1)
+      if (swing || !running || player.speed < 0.3 || scramble > 0.15 || brace > 0.1 || lifted)
         anchors[i] = null;
       else if (!anchors[i]) {
         const x = player.x + modelScale * (c * side - s * (z - 0.17));
@@ -339,13 +333,15 @@ export function rig(model, mort, ground, stamp) {
           z = back;
         } else anchors[i] = null;
       }
-      const rise =
-        (sample((side + lateral) * modelScale, (z - 0.17) * modelScale) - g.position.y) / modelScale +
-        (near ? 0.62 : 0.2) * plant;
+      // Off the ground the terrain no longer applies: on the wall the feet
+      // run at the body's own ground plane; in the air they tuck up.
+      const rise = lifted
+        ? 0.34 * hop
+        : (sample((side + lateral) * modelScale, (z - 0.17) * modelScale) - g.position.y) / modelScale;
       const rest = binds[i],
         to = legPose(swing, amount * (1 - 0.25 * scramble), bob, z, rise, mort, drive);
       soles[i].position.set(side + lateral, rise + 0.02, z - 0.17);
-      soles[i].material.opacity = 0.92 * (1 - amount * Math.sin(swing * Math.PI));
+      soles[i].material.opacity = lifted ? 0 : 0.92 * (1 - amount * Math.sin(swing * Math.PI));
       soles[i].rotation.copy(shade.rotation);
       for (let j = 0; j < 3; j++) segment(bones[base + j], rest[j], rest[j + 1], to[j], to[j + 1]);
       bones[base].matrix.elements[12] = shift * 0.78;
@@ -364,11 +360,10 @@ export function rig(model, mort, ground, stamp) {
         -(mort ? 0.2 : 0.36) * amount * Math.cos(phase * tau - 0.3) * (1 - bound) +
           (mort ? 0.5 : 0.78) * bound * leap +
           (outside ? 0.65 : -0.3) * scramble +
-          // Flail on the brace, windmill through the wheel-spin, reach on a kick.
+          // Flail on the brace, windmill through the wheel-spin, reach for a landing.
           0.85 * brace +
           0.7 * scramble * Math.sin(phase * tau * 2) +
-          0.55 * plant +
-          0.6 * kick -
+          0.6 * hop -
           drive * (mort ? 0.16 : 0.48) * (1 - 0.55 * bound) +
           strike * 1.55 -
           0.45 * dive,
@@ -386,7 +381,6 @@ export function rig(model, mort, ground, stamp) {
           player.turn * 0.041 -
           player.bank * (0.32 + scramble * 0.43) -
           drift * 0.55 * brace +
-          wall * 0.45 * plant +
           lash * 1.19) *
           j) /
         3;

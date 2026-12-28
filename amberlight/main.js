@@ -8,6 +8,7 @@ import { makeGrade } from './grade.js';
 import { controls } from './controls.js';
 import { rig } from './stride.js';
 import { arena, newRound, tick, duration, modelScale, wrap } from './match.js';
+import { wallTilt } from './turn.js';
 
 import { pressure } from './pressure.js';
 import { gates, bridges, bounds, spread } from './terrain.js';
@@ -75,15 +76,16 @@ function hud(game, input, world) {
     : 'Tail swipe';
   $('cut').classList.toggle('lit', !!d.brace);
   $('cut').classList.toggle('spent', !!d.cut);
-  $('cut').querySelector('span').textContent = d.cut
-    ? d.cut.kick
-      ? 'Kicked off'
-      : d.cut.launchedAt < 0
+  const wall = d.cut?.wall;
+  $('cut').querySelector('span').textContent = wall
+    ? { mount: 'Wall run', run: 'Wall run', air: 'Wall jump', landed: 'Landed' }[wall.phase]
+    : d.cut
+      ? d.cut.launchedAt < 0
         ? 'Drifting'
         : 'Recovering'
-    : d.brace
-      ? 'Wall kick'
-      : 'Drift';
+      : d.brace
+        ? 'Wall run'
+        : 'Drift';
   powerLabel.textContent = d.power
     ? `Speed ${d.power.toFixed(1)}s`
     : d.cooldown
@@ -208,8 +210,13 @@ async function start() {
     for (const [i, m] of models.entries()) {
       const actor = game.players[i],
         y = world.ground(actor);
-      m.g.position.set(actor.x, y, actor.z);
-      m.g.rotation.y = -actor.angle;
+      // On a wall the body tilts about the feet, which are set against the face.
+      const wall = actor.cut?.wall;
+      const tilt = Math.abs(actor.roll) / wallTilt;
+      const into = wall && wall.phase !== 'air' ? 0.26 * tilt : 0;
+      m.g.position.set(actor.x - (wall?.nx ?? 0) * into, y + actor.air, actor.z - (wall?.nz ?? 0) * into);
+      // The model's local axes mirror the simulation's, so the roll inverts.
+      m.g.rotation.set(0, -actor.angle, -actor.roll, 'YXZ');
       const step = poses[i](actor, dt, time, game.duel, i);
       const pulse = actor.entering ? 1 - actor.entering : actor.warp / exitTime;
       if (!reduced.matches) {
@@ -256,7 +263,8 @@ async function start() {
     grade += (T.MathUtils.clamp((ahead - height) / 2, -0.32, 0.32) - grade) * (1 - Math.exp(-dt * 7));
     let pitch = input.pitch + (fp ? 0.125 : 0.56) - grade * (fp ? 0.51 : 0.29),
       roll = 0;
-    cameraGround += (height - cameraGround) * (1 - Math.exp(-dt * 18));
+    // Rise partway with a wall run or jump, without bouncing the view.
+    cameraGround += (height + 0.6 * p.air - cameraGround) * (1 - Math.exp(-dt * (p.air ? 8 : 18)));
     if (fp) {
       // One dip per plant; lateral motion alternates with the leading foot.
       const strength = reduced.matches ? 0 : gait.amount * (1 + 0.65 * gait.drive) * settle;

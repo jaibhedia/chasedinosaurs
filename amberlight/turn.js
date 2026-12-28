@@ -15,12 +15,20 @@ const driftTurn = 2.9;
 const maxSlip = 1.75;
 const maxTurn = 3.3;
 const scrambleAccel = 7;
-// A wall kick needs actual contact. Speed along the wall carries through,
-// speed into it is mostly absorbed, and the legs add a modest push off.
+// Wall jump, like a wall run in a platformer: on contact the runner leaps
+// onto the face, body tilted and feet on it, runs along it while the key is
+// held, then springs back down to the ground at an angle off the wall and
+// lands running at speed. A tap is a quick touch-and-go.
 export const contactReach = 0.62;
-const restitution = 0.35;
-const legPush = 2;
-export const kickFade = 0.75;
+export const mountTime = 0.14;
+export const wallTilt = 1.05;
+const wallHold = 0.7;
+const minRun = 0.08;
+const jumpAngle = 0.84;
+const jumpLift = 2.2;
+const gravity = 18;
+const standOff = 0.42;
+export const landFade = 0.6;
 
 export function steering() {
   return {
@@ -34,32 +42,48 @@ export function steering() {
     cutPace: 1,
     brace: null,
     buffer: 0,
+    air: 0,
+    roll: 0,
+    wallSide: 0,
   };
 }
 
-// The way in decides the way out.
-function pushOff(p, face) {
+// Run along the wall in the direction the runner was already travelling
+// (or, square on, the way it is steering), at no less than a scramble.
+function mount(p, face, steer) {
   const { nx, nz } = face;
   const speed = Math.hypot(p.vx, p.vz);
   if (speed < 1) return null;
-  const into = p.vx * nx + p.vz * nz;
-  if (into > 0.3 * speed) return null;
-  const tx = p.vx - into * nx,
-    tz = p.vz - into * nz;
-  const normal = Math.max(0, -into) * restitution + legPush + 0.22 * speed;
-  const vx = tx * 0.92 + nx * normal,
-    vz = tz * 0.92 + nz * normal;
-  const heading = Math.atan2(vx, -vz);
+  if (p.vx * nx + p.vz * nz > 0.3 * speed) return null;
+  let tx = -nz,
+    tz = nx;
+  let along = p.vx * tx + p.vz * tz;
+  if (Math.abs(along) < 0.25 * speed && steer) {
+    const h = Math.atan2(p.vx, -p.vz);
+    along = steer * (tx * Math.cos(h) + tz * Math.sin(h));
+  }
+  if (along < 0) {
+    tx = -tx;
+    tz = -tz;
+  }
   return {
     face,
-    vx,
-    vz,
-    heading,
-    side: Math.sign(wrap(heading - Math.atan2(p.vx, -p.vz))) || 1,
-    // A square hit compresses longer than a glancing one.
-    plant: 0.07 + 0.12 * clamp(-into / speed, 0, 1),
+    first: face,
+    jumped: null,
+    nx,
+    nz,
     tx,
     tz,
+    run: Math.max(Math.abs(p.vx * tx + p.vz * tz), 0.6 * speed, 4.5),
+    entry: speed,
+    phase: 'mount',
+    phaseAt: 0,
+    vx: 0,
+    vz: 0,
+    vy: 0,
+    heading: Math.atan2(tx, -tz),
+    // Which side of the body the wall is on: +1 right, -1 left.
+    side: Math.sign(tz * nx - tx * nz) || 1,
   };
 }
 
@@ -74,44 +98,46 @@ export function steerRunner(p, command, world, dt) {
     p.buffer = 0;
     p.bank = 0;
     p.course = null;
+    p.air = p.roll = 0;
   }
   let cut = p.cut;
   if (cut) {
     cut.age += dt;
-    const done = cut.launchedAt >= 0 && cut.age - cut.launchedAt >= (cut.kick ? kickFade : recoverTime);
+    const done = cut.launchedAt >= 0 && cut.age - cut.launchedAt >= (cut.wall ? landFade : recoverTime);
     if (done) cut = p.cut = null;
   }
   const running = forward > 0 && p.speed > 2.3 && !blocked;
-  const drifting = cut && !cut.kick && cut.launchedAt < 0;
+  const drifting = cut && !cut.wall && cut.launchedAt < 0;
   const face = running || drifting ? world.iceFace?.(p) : null;
-  const kick = face && (!cut || drifting) ? pushOff(p, face) : null;
+  const wall = face && (!cut || drifting) ? mount(p, face, steer) : null;
   const touching = !!face && Math.hypot(p.x - face.x, p.z - face.z) < contactReach;
-  p.brace = kick && !cut ? face : null;
+  p.brace = wall && !cut ? face : null;
   p.buffer = command.cut && !blocked && !cut ? 0.18 : Math.max(0, p.buffer - dt);
-  // Drifting into a wall turns the slide into a kick off it.
+  // A drift that slides into a wall goes up it.
   const converted =
-    drifting && kick && touching && p.vx * face.nx + p.vz * face.nz < -0.15 * p.speed && !blocked;
+    drifting && wall && touching && p.vx * face.nx + p.vz * face.nz < -0.15 * p.speed && !blocked;
   if (converted) p.cut = cut = null;
-  // A fresh kick is a sharp turn made against a wall: forward, a direction
-  // and the drift key. Short of the wall, the same input drifts into it.
+  // A fresh wall jump is a sharp turn made against a wall: forward, a
+  // direction and the drift key. Short of the wall, the same input drifts.
   const fresh = p.buffer > 0 && !cut && !blocked && running;
   const turning = forward > 0 && Math.abs(steer) > 0.22;
-  const kicking = kick && touching && ((fresh && turning) || converted);
-  if (kicking || (fresh && holding)) {
+  const jumping = wall && touching && ((fresh && turning) || converted);
+  if (jumping || (fresh && holding)) {
     const travel = Math.atan2(p.vx, -p.vz);
-    const spring = kicking ? kick : null;
-    const side = spring ? spring.side : Math.sign(steer) || Math.sign(p.bank) || 1;
+    const climb = jumping ? wall : null;
+    const side = climb ? climb.side : Math.sign(steer) || Math.sign(p.bank) || 1;
     cut = p.cut = {
       age: 0,
       side,
-      kick: spring,
+      wall: climb,
       start: yaw,
       travel,
       entry: travel,
-      target: spring ? spring.heading : travel + side * driftEntry * (Math.abs(steer) > 0.2 ? 1 : 0.5),
+      target: climb ? climb.heading : travel + side * driftEntry * (Math.abs(steer) > 0.2 ? 1 : 0.5),
       dirX: Math.sin(travel),
       dirZ: -Math.cos(travel),
-      holding: !spring,
+      // A wall run lasts as long as the key, which was just pressed.
+      holding: true,
       releasedAt: -1,
       launchedAt: -1,
       launchFrac: 1,
@@ -124,15 +150,21 @@ export function steerRunner(p, command, world, dt) {
   const launched = cut ? cut.launchedAt >= 0 : false;
   let sliding = false,
     chasing = false;
-  if (cut?.kick) {
-    const swing = ease(ramp(age + dt, 0, cut.kick.plant + 0.18));
-    p.viewTurn = wrap(cut.start + wrap(cut.target - cut.start) * swing - yaw);
-    p.slide = launched ? 0 : 1;
+  if (cut?.wall) {
+    if (cut.holding && !holding) cut.holding = false;
+    // The view swings along the wall, then round to the jump-off line.
+    const behind = wrap(cut.target - yaw);
+    chasing = !launched || (age - cut.launchedAt < 0.8 && Math.abs(behind) > 0.01);
+    if (chasing) p.viewTurn = behind * (1 - Math.exp(-dt * 7));
+    if (launched && !cut.settled) {
+      cut.settled = true;
+      p.bank = steer;
+    }
     if (launched)
       p.cutPace =
-        cut.launchFrac +
-        (1 - cut.launchFrac) * ease(ramp(age, cut.launchedAt + 0.12, cut.launchedAt + kickFade));
+        cut.launchFrac + (1 - cut.launchFrac) * ease(ramp(age, cut.launchedAt, cut.launchedAt + landFade));
     sliding = !launched;
+    if (chasing) p.course = cut.target;
   } else if (cut) {
     if (cut.holding && !holding) {
       cut.holding = false;
@@ -175,11 +207,11 @@ export function steerRunner(p, command, world, dt) {
   // Lead with a lean. A held key traces an arc; releasing it settles on the
   // new heading instead of snapping back to an axis.
   const rate = 2.38;
-  const steady = !cut || (cut.kick ? launched && age - cut.launchedAt >= 0.3 : !chasing);
+  const steady = !cut || !chasing;
   if (steady) p.viewTurn = rate * p.bank * dt;
   if (sliding) return { ...command, x: 0, z: 0 };
   const heading = yaw + p.viewTurn;
-  if (cut && (cut.kick ? launched && age - cut.launchedAt < 0.3 : chasing)) p.course = cut.target;
+  if (cut && chasing) p.course = cut.target;
   else if (p.course === null || p.speed < 0.35 || !forward) p.course = heading;
   else p.course += clamp(wrap(heading - p.course), -rate * dt, rate * dt);
   return { ...command, x: Math.sin(p.course) * forward, z: -Math.cos(p.course) * forward };
@@ -187,26 +219,11 @@ export function steerRunner(p, command, world, dt) {
 
 // Velocity during a cut, replacing the normal drive. Returns false once the
 // runner drives normally again.
-export function cutMotion(p, pace, ice, dt) {
+export function cutMotion(p, pace, ice, dt, world) {
   const cut = p.cut;
   if (!cut || cut.launchedAt >= 0) return false;
-  const { age, kick } = cut;
-  if (kick) {
-    if (age < kick.plant) {
-      // Feet on the wall: the push into it is absorbed, the slide along it
-      // continues while the legs load up.
-      const keep = 1 - 0.3 * (age / kick.plant);
-      p.vx = kick.tx * keep;
-      p.vz = kick.tz * keep;
-      p.driving = true;
-      return true;
-    }
-    p.vx = kick.vx;
-    p.vz = kick.vz;
-    cut.launchedAt = age;
-    cut.launchFrac = Math.hypot(kick.vx, kick.vz) / pace;
-    return true;
-  }
+  const { age } = cut;
+  if (cut.wall) return wallMotion(p, cut, pace, dt, world);
   const hold = cut.holding ? age : cut.releasedAt;
   if (!cut.holding) {
     // Keep the slide's momentum through the release tick; from the next one
@@ -240,5 +257,72 @@ export function cutMotion(p, pace, ice, dt) {
     cut.dirZ = p.vz / speed;
   }
   p.driving = true;
+  return true;
+}
+
+function wallMotion(p, cut, pace, dt, world) {
+  const w = cut.wall;
+  const t = cut.age - w.phaseAt;
+  if (w.phase === 'mount' || w.phase === 'run') {
+    // Follow the face round its curve, keeping the same running direction.
+    const face = world?.iceFace?.(p);
+    const near = face && Math.hypot(p.x - face.x, p.z - face.z) < 1;
+    if (near) {
+      w.face = face;
+      w.nx = face.nx;
+      w.nz = face.nz;
+      const sign = -face.nz * w.tx + face.nx * w.tz < 0 ? -1 : 1;
+      w.tx = -face.nz * sign;
+      w.tz = face.nx * sign;
+      w.side = Math.sign(w.tz * w.nx - w.tx * w.nz) || w.side;
+    }
+    if (w.phase === 'mount') {
+      p.air = 0.72 * ease(Math.min(1, t / mountTime));
+      p.roll = w.side * wallTilt * ease(Math.min(1, t / mountTime));
+      if (t >= mountTime) {
+        w.phase = 'run';
+        w.phaseAt = cut.age;
+      }
+    } else {
+      w.run *= Math.exp(-dt * 0.35);
+      p.air = Math.max(0.2, 0.72 - 0.45 * (t / wallHold) ** 2);
+      p.roll = w.side * wallTilt;
+      if ((!cut.holding && t >= minRun) || t >= wallHold || !near || w.run < 2) {
+        // Spring off: back down to the ground at an angle off the wall.
+        const c = Math.cos(jumpAngle),
+          s = Math.sin(jumpAngle);
+        const speed = clamp(Math.max(w.run, w.entry) * 1.05, 4.5, pace * 1.3);
+        w.vx = (w.tx * c + w.nx * s) * speed;
+        w.vz = (w.tz * c + w.nz * s) * speed;
+        w.vy = jumpLift;
+        w.phase = 'air';
+        w.phaseAt = cut.age;
+        w.jumped = w.face;
+        cut.target = Math.atan2(w.vx, -w.vz);
+      }
+    }
+    if (w.phase !== 'air') {
+      cut.target = Math.atan2(w.tx, -w.tz);
+      const gap = Math.hypot(p.x - w.face.x, p.z - w.face.z) - standOff;
+      const pull = gap / Math.max(dt, 0.06);
+      p.vx = w.tx * w.run - w.nx * pull;
+      p.vz = w.tz * w.run - w.nz * pull;
+      p.driving = true;
+      return true;
+    }
+  }
+  // In the air: a ballistic hop with the body righting itself, then land.
+  p.vx = w.vx;
+  p.vz = w.vz;
+  p.air += w.vy * dt;
+  w.vy -= gravity * dt;
+  p.roll = w.side * wallTilt * (1 - ease(Math.min(1, (cut.age - w.phaseAt) / 0.22)));
+  p.driving = true;
+  if (p.air <= 0) {
+    p.air = p.roll = 0;
+    w.phase = 'landed';
+    cut.launchedAt = cut.age;
+    cut.launchFrac = Math.hypot(w.vx, w.vz) / pace;
+  }
   return true;
 }

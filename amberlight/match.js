@@ -287,7 +287,7 @@ export function tick(round, world, input, dt) {
     // Keep the 2D response curves even at the faster gallop.
     const reversing = p.vx * x + p.vz * z < 0;
     const response = ice ? (i === 0 ? (reversing ? 19 : 13) : 7) : i === 0 ? 64 : reversing ? 40 : 32;
-    const cutting = i === 0 && cutMotion(p, pace, ice, dt);
+    const cutting = i === 0 && cutMotion(p, pace, ice, dt, world);
     const traction = p.skid ? response + ((ice ? 5 : 7) - response) * p.skid : response;
     const grip = cutting ? 0 : 1 - Math.exp(-dt * (p.driving ? traction : ice ? 4 : 40));
     p.vx += (x * scale - p.vx) * grip;
@@ -321,13 +321,14 @@ export function tick(round, world, input, dt) {
     // While drifting the body swings to the new heading ahead of the travel.
     // Coming out of a drift it keeps facing the new heading while the old
     // momentum is still being bled off.
-    if (cutting || (i === 0 && p.cut && !p.cut.kick && p.skid > 0)) target = p.cut.target;
+    if (cutting || (i === 0 && p.cut && !p.cut.wall && p.skid > 0)) target = p.cut.target;
     const pivot = dt * (cutting ? 15 : p.skid ? 10 : 34);
     p.angle += clamp(wrap(target - p.angle), -pivot, pivot);
   });
   crossGate(round, world);
   if (you.gateTurn) you.course = null;
-  collide(you, bot, world, dt);
+  // Up on a wall or in the air, the runner passes over the other one.
+  if (you.air < 0.25) collide(you, bot, world, dt);
   challenge(round, world, input, dt);
   // Animate the resolved travel, including wall slides and player separation.
   for (const p of round.players) {
