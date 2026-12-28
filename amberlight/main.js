@@ -8,7 +8,7 @@ import { makeGrade } from './grade.js';
 import { controls } from './controls.js';
 import { rig } from './stride.js';
 import { arena, newRound, tick, duration, modelScale, wrap } from './match.js';
-import { cutDuration } from './turn.js';
+import { cutDuration, plantTime, slideTime } from './turn.js';
 import { pressure } from './pressure.js';
 import { gates, bridges, bounds, spread } from './terrain.js';
 import { exitTime } from './powers.js';
@@ -73,7 +73,7 @@ function hud(game, input, world) {
   $('tail').querySelector('span').textContent = d.tailCooldown
     ? `Tail ${d.tailCooldown.toFixed(1)}s`
     : 'Tail swipe';
-  $('cut').classList.toggle('lit', d.brace);
+  $('cut').classList.toggle('lit', !!d.brace);
   $('cut').classList.toggle('spent', !!d.cut);
   $('cut').querySelector('span').textContent = d.cut
     ? d.cut.age < 0.55
@@ -219,7 +219,7 @@ async function start() {
       if (!i) gait = step;
     }
     tracks.fade(time);
-    scrape(p, time);
+    scrape(p, time, dt);
     const owner = game.players[game.owner];
     if (owner) {
       // Leave the carrier's head and leading foot readable from the higher camera.
@@ -243,8 +243,13 @@ async function start() {
       c = Math.cos(input.yaw),
       height = world.ground(p);
     const portrait = camera.aspect < 1.16;
+    // Punch the lens on a launch: hard off a wall, softer out of a drift.
+    const cut = p.cut;
+    const sprung = cut ? cut.age - (cut.kick ? plantTime : slideTime) : -1;
+    const punch = sprung >= 0 && sprung < 0.5 ? (1 - sprung / 0.5) * (cut.kick ? 11 : 5) : 0;
     const fov =
-      (input.first ? 76 : portrait ? 74 : 56) + (reduced.matches ? 0 : p.dashLeft ? 8 : p.power ? 4 : 0);
+      (input.first ? 76 : portrait ? 74 : 56) +
+      (reduced.matches ? 0 : (p.dashLeft ? 8 : p.power ? 4 : 0) + punch);
     camera.fov += dt ? (fov - camera.fov) * (1 - Math.exp(-dt * 9)) : fov - camera.fov;
     camera.updateProjectionMatrix();
     const fp = input.first;
@@ -286,6 +291,11 @@ async function start() {
     }
     if (!reduced.matches) {
       if (p.knock) pitch += Math.sin(time * 72) * p.knock * 0.12;
+      if (cut?.kick && sprung >= 0 && sprung < 0.28) {
+        const jolt = 1 - sprung / 0.28;
+        pitch += Math.sin(time * 83) * 0.035 * jolt;
+        roll += Math.sin(time * 61) * 0.045 * jolt;
+      }
       roll -= p.bank * (fp ? 0.02 : 0.032) * (1 + p.skid);
     }
     camera.rotation.set(-pitch, -input.yaw, roll, 'YXZ');

@@ -3,7 +3,7 @@ import { collide } from './contact.js';
 import { actions, crossGate, fieldState, usePowers } from './powers.js';
 import { items } from '../server/src/plains';
 import { contest, defense, challenge } from './duel.js';
-import { steering, steerRunner } from './turn.js';
+import { steering, steerRunner, cutMotion } from './turn.js';
 
 // Match the 2D Fjord's 64px body, 504px/s Doux and 1280px reference view.
 // The foot radius is for terrain navigation; runners use their oriented outlines.
@@ -287,9 +287,9 @@ export function tick(round, world, input, dt) {
     // Keep the 2D response curves even at the faster gallop.
     const reversing = p.vx * x + p.vz * z < 0;
     const response = ice ? (i === 0 ? (reversing ? 19 : 13) : 7) : i === 0 ? 64 : reversing ? 40 : 32;
-    const sliding = p.skid && !p.cut?.kick;
-    const traction = sliding ? response + ((ice ? 5 : 7) - response) * p.skid : response;
-    const grip = 1 - Math.exp(-dt * (p.driving ? traction : ice ? 4 : 40));
+    const cutting = i === 0 && cutMotion(p, pace, ice, dt);
+    const traction = p.skid ? response + ((ice ? 5 : 7) - response) * p.skid : response;
+    const grip = cutting ? 0 : 1 - Math.exp(-dt * (p.driving ? traction : ice ? 4 : 40));
     p.vx += (x * scale - p.vx) * grip;
     p.vz += (z * scale - p.vz) * grip;
     if (p.freeze || p.knock || p.stumble) p.dashLeft = 0;
@@ -318,8 +318,9 @@ export function tick(round, world, input, dt) {
     const dx = p.x - p.oldX,
       dz = p.z - p.oldZ;
     let target = Math.hypot(dx, dz) > dt * 0.09 ? Math.atan2(dx, -dz) : p.angle;
-    if (sliding && p.driving) target += wrap(p.course - target) * p.skid;
-    const pivot = dt * (p.skid ? 10 : 34);
+    // While drifting the body swings to the new heading ahead of the travel.
+    if (cutting) target = p.cut.target;
+    const pivot = dt * (cutting ? 15 : p.skid ? 10 : 34);
     p.angle += clamp(wrap(target - p.angle), -pivot, pivot);
   });
   crossGate(round, world);
@@ -356,8 +357,8 @@ export function tick(round, world, input, dt) {
     );
     // Coast with shorter catch steps instead of locking both feet in place.
     const jog = (travel / p.stride) * (!p.driving && p.ice ? 0.65 : 1);
-    const scramble = p.skid * Math.min(1, p.speed / 2);
-    p.phase = (p.phase + jog * (1 - scramble) + dt * 4.55 * scramble) % 1;
+    // Braced feet hold still through the slide, then spin in place.
+    p.phase = (p.phase + jog * (1 - p.skid) + dt * 7.5 * p.spin) % 1;
   }
   if (round.owner >= 0) round.players[round.owner].score += dt;
 }

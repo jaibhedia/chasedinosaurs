@@ -67,8 +67,9 @@ function splitWater(path, b) {
 const coast = [outer, ...splitWater(east, shortcuts[0]), ...splitWater(west, shortcuts[1]), ...ridges];
 export const firstRidge = coast.length - ridges.length;
 export const paths = coast.map((path) => path.map(local));
-// Project onto the same glacier segments used by the collision survey.
-// Open water, bridge sides and scenery cannot serve as a launch surface.
+// Kick surfaces: the glacier shelves of the collision survey plus every
+// solid pillar, trunk and hall wall. Open water and bridge sides never count.
+const kickReach = 1.5;
 const faces = paths.slice(firstRidge).flatMap((path) =>
   path.map((a, i) => {
     const b = path[(i + 1) % path.length],
@@ -78,17 +79,24 @@ const faces = paths.slice(firstRidge).flatMap((path) =>
   }),
 );
 function iceFace(p) {
-  let best = 1,
+  let best = kickReach,
     face = null;
   for (const { a, dx, dz, length2 } of faces) {
     const t = clamp(((p.x - a.x) * dx + (p.z - a.z) * dz) / length2, 0, 1);
     const x = a.x + dx * t,
       z = a.z + dz * t;
-    const d = (x - p.x) ** 2 + (z - p.z) ** 2;
+    const d = Math.hypot(x - p.x, z - p.z);
     if (d >= best || d === 0) continue;
     best = d;
-    const len = Math.sqrt(d);
-    face = { x, z, nx: (p.x - x) / len, nz: (p.z - z) / len };
+    face = { x, z, nx: (p.x - x) / d, nz: (p.z - z) / d, ice: true };
+  }
+  for (const o of obstacles) {
+    const d = Math.hypot(p.x - o.x, p.z - o.z);
+    if (d - o.r >= best || d === 0) continue;
+    best = d - o.r;
+    const nx = (p.x - o.x) / d,
+      nz = (p.z - o.z) / d;
+    face = { x: o.x + nx * o.r, z: o.z + nz * o.r, nx, nz, ice: false };
   }
   return face;
 }
