@@ -1,7 +1,6 @@
 import * as T from 'three';
 import { modelScale } from './match.js';
 import { swipeTime, recovery, tailTime } from './duel.js';
-import { plantTime } from './turn.js';
 import { items } from '../server/src/plains';
 
 // The two sculpts share a running bind pose: right foot planted and left
@@ -196,7 +195,8 @@ export function rig(model, mort, ground, stamp) {
     }
     const running = player.driving || !player.ice;
     const speed = player.speed;
-    const effort = (running ? 1 : 0.54) * Math.min(1, speed / 1.6);
+    // A scramble is flat-out leg work even while the body is barely moving.
+    const effort = Math.max((running ? 1 : 0.54) * Math.min(1, speed / 1.6), player.spin);
     amount += (effort - amount) * (1 - Math.exp(-dt * 28));
     launch = T.MathUtils.clamp(launch * Math.exp(-dt * 9) + (speed - previousSpeed) * 0.12, -0.72, 0.85);
     previousSpeed = speed;
@@ -213,7 +213,8 @@ export function rig(model, mort, ground, stamp) {
     const scramble = Math.max(player.spin, drift ? player.skid * 0.35 : 0) * amount;
     // Wall kick: leap at the face, plant the near foot on it, then spring off.
     const kickAge = cut?.kick ? cut.age : Infinity;
-    const plant = smooth(kickAge, 0, 0.07) * (1 - smooth(kickAge, plantTime, plantTime + 0.2));
+    const plantTime = cut?.kick?.plant ?? 0;
+    const plant = smooth(kickAge, 0, 0.05) * (1 - smooth(kickAge, plantTime, plantTime + 0.2));
     const kick = kickAge >= plantTime ? Math.sin(Math.PI * Math.min(1, (kickAge - plantTime) / 0.36)) : 0;
     const face = cut?.kick?.face;
     const wall = face ? Math.sign(-c * face.nx - s * face.nz) || 1 : 0;
@@ -342,7 +343,7 @@ export function rig(model, mort, ground, stamp) {
         (sample((side + lateral) * modelScale, (z - 0.17) * modelScale) - g.position.y) / modelScale +
         (near ? 0.62 : 0.2) * plant;
       const rest = binds[i],
-        to = legPose(swing, amount * (1 - 0.58 * scramble), bob, z, rise, mort, drive);
+        to = legPose(swing, amount * (1 - 0.25 * scramble), bob, z, rise, mort, drive);
       soles[i].position.set(side + lateral, rise + 0.02, z - 0.17);
       soles[i].material.opacity = 0.92 * (1 - amount * Math.sin(swing * Math.PI));
       soles[i].rotation.copy(shade.rotation);

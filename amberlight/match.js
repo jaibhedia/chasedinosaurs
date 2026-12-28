@@ -319,7 +319,9 @@ export function tick(round, world, input, dt) {
       dz = p.z - p.oldZ;
     let target = Math.hypot(dx, dz) > dt * 0.09 ? Math.atan2(dx, -dz) : p.angle;
     // While drifting the body swings to the new heading ahead of the travel.
-    if (cutting) target = p.cut.target;
+    // Coming out of a drift it keeps facing the new heading while the old
+    // momentum is still being bled off.
+    if (cutting || (i === 0 && p.cut && !p.cut.kick && p.skid > 0)) target = p.cut.target;
     const pivot = dt * (cutting ? 15 : p.skid ? 10 : 34);
     p.angle += clamp(wrap(target - p.angle), -pivot, pivot);
   });

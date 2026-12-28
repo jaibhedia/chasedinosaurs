@@ -4,23 +4,23 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const ease = (t) => t * t * (3 - 2 * t);
 const ramp = (age, from, to) => clamp((age - from) / (to - from), 0, 1);
 
-// Drift while the key is held, like a handbrake slide: the body keeps
-// swinging with the steering while the runner skates on the old line and
-// bleeds speed. Hold long enough and it scrubs to a stop. On release the legs
-// wheel-spin, then it launches along the heading it is facing.
-export const spinTime = 0.14;
-export const recoverTime = 1.7;
+// Drift while the key is held. The body swings with the steering and the
+// legs scramble to run that way, while sideways friction slowly kills the
+// old slide, so the runner arcs round like a car drifting. The longer the
+// hold, the weaker that scramble: hold too long and it scrubs to a stop.
+// Releasing hands back to the normal drive, with grip returning over 0.3 s.
+export const recoverTime = 1.5;
 const driftEntry = 0.32;
 const driftTurn = 2.9;
-const slipRate = 0.85;
 const maxSlip = 1.75;
-// A wall kick sticks briefly to the surface, then springs off and carries
-// a few strides further than a normal run before settling back to pace.
-export const plantTime = 0.14;
-const kickBoost = 1.55;
-const kickHold = 0.18;
-const kickFade = 0.6;
-export const kickDuration = plantTime + kickHold + kickFade;
+const maxTurn = 3.3;
+const scrambleAccel = 7;
+// A wall kick needs actual contact. Speed along the wall carries through,
+// speed into it is mostly absorbed, and the legs add a modest push off.
+export const contactReach = 0.62;
+const restitution = 0.35;
+const legPush = 2;
+export const kickFade = 0.75;
 
 export function steering() {
   return {
@@ -37,27 +37,30 @@ export function steering() {
   };
 }
 
-// The way in decides the way out: mirror the approach about the wall, then
-// make sure the spring carries clearly away from the surface. A glancing run
-// peels off along the wall; a run straight at it rebounds.
+// The way in decides the way out.
 function pushOff(p, face) {
   const { nx, nz } = face;
   const speed = Math.hypot(p.vx, p.vz);
-  if (!speed) return null;
-  const ux = p.vx / speed,
-    uz = p.vz / speed;
-  const into = ux * nx + uz * nz;
-  if (into > 0.3) return null;
-  let x = ux - 2 * Math.min(0, into) * nx,
-    z = uz - 2 * Math.min(0, into) * nz;
-  const away = x * nx + z * nz;
-  if (away < 0.45) {
-    x += (0.45 - away) * nx;
-    z += (0.45 - away) * nz;
-  }
-  const heading = Math.atan2(x, -z);
-  const side = Math.sign(wrap(heading - Math.atan2(ux, -uz))) || 1;
-  return { face, side, heading, speed: Math.max(speed, 5) };
+  if (speed < 1) return null;
+  const into = p.vx * nx + p.vz * nz;
+  if (into > 0.3 * speed) return null;
+  const tx = p.vx - into * nx,
+    tz = p.vz - into * nz;
+  const normal = Math.max(0, -into) * restitution + legPush + 0.22 * speed;
+  const vx = tx * 0.92 + nx * normal,
+    vz = tz * 0.92 + nz * normal;
+  const heading = Math.atan2(vx, -vz);
+  return {
+    face,
+    vx,
+    vz,
+    heading,
+    side: Math.sign(wrap(heading - Math.atan2(p.vx, -p.vz))) || 1,
+    // A square hit compresses longer than a glancing one.
+    plant: 0.07 + 0.12 * clamp(-into / speed, 0, 1),
+    tx,
+    tz,
+  };
 }
 
 export function steerRunner(p, command, world, dt) {
@@ -75,28 +78,26 @@ export function steerRunner(p, command, world, dt) {
   let cut = p.cut;
   if (cut) {
     cut.age += dt;
-    const over = cut.kick
-      ? cut.age >= kickDuration
-      : cut.launchedAt >= 0 && cut.age - cut.launchedAt >= recoverTime;
-    if (over) cut = p.cut = null;
+    const done = cut.launchedAt >= 0 && cut.age - cut.launchedAt >= (cut.kick ? kickFade : recoverTime);
+    if (done) cut = p.cut = null;
   }
   const running = forward > 0 && p.speed > 2.3 && !blocked;
-  // Drifting into a wall also turns the slide into a kick.
   const drifting = cut && !cut.kick && cut.launchedAt < 0;
   const face = running || drifting ? world.iceFace?.(p) : null;
-  const kick = face && (!cut || drifting) && pushOff(p, face);
+  const kick = face && (!cut || drifting) ? pushOff(p, face) : null;
+  const touching = !!face && Math.hypot(p.x - face.x, p.z - face.z) < contactReach;
   p.brace = kick && !cut ? face : null;
   p.buffer = command.cut && !blocked && !cut ? 0.18 : Math.max(0, p.buffer - dt);
+  // Drifting into a wall turns the slide into a kick off it.
   const converted =
-    drifting && kick && p.speed > 1.5 && p.vx * face.nx + p.vz * face.nz < -0.2 * p.speed && !blocked;
+    drifting && kick && touching && p.vx * face.nx + p.vz * face.nz < -0.15 * p.speed && !blocked;
   if (converted) p.cut = cut = null;
-  // The kick is a sharp turn made beside a wall: forward, a direction and the
-  // drift key together. Away from a wall the same input starts a drift.
+  // A fresh kick is a sharp turn made against a wall: forward, a direction
+  // and the drift key. Short of the wall, the same input drifts into it.
   const fresh = p.buffer > 0 && !cut && !blocked && running;
   const turning = forward > 0 && Math.abs(steer) > 0.22;
-  const kicking = kick && ((fresh && turning) || converted);
+  const kicking = kick && touching && ((fresh && turning) || converted);
   if (kicking || (fresh && holding)) {
-    const speed = Math.hypot(p.vx, p.vz);
     const travel = Math.atan2(p.vx, -p.vz);
     const spring = kicking ? kick : null;
     const side = spring ? spring.side : Math.sign(steer) || Math.sign(p.bank) || 1;
@@ -105,9 +106,11 @@ export function steerRunner(p, command, world, dt) {
       side,
       kick: spring,
       start: yaw,
+      travel,
+      entry: travel,
       target: spring ? spring.heading : travel + side * driftEntry * (Math.abs(steer) > 0.2 ? 1 : 0.5),
-      dirX: p.vx / speed,
-      dirZ: p.vz / speed,
+      dirX: Math.sin(travel),
+      dirZ: -Math.cos(travel),
       holding: !spring,
       releasedAt: -1,
       launchedAt: -1,
@@ -118,98 +121,114 @@ export function steerRunner(p, command, world, dt) {
     p.course = cut.target;
   }
   const age = cut?.age ?? Infinity;
+  const launched = cut ? cut.launchedAt >= 0 : false;
   let sliding = false;
   if (cut?.kick) {
-    const swing = ease(ramp(age + dt, 0, 0.3));
+    const swing = ease(ramp(age + dt, 0, cut.kick.plant + 0.18));
     p.viewTurn = wrap(cut.start + wrap(cut.target - cut.start) * swing - yaw);
-    p.slide = 1 - ramp(age, 0, plantTime);
-    p.cutPace = 1 + (kickBoost - 1) * (1 - ease(ramp(age, plantTime + kickHold, kickDuration)));
-    sliding = age < plantTime;
+    p.slide = launched ? 0 : 1;
+    if (launched)
+      p.cutPace =
+        cut.launchFrac +
+        (1 - cut.launchFrac) * ease(ramp(age, cut.launchedAt + 0.12, cut.launchedAt + kickFade));
+    sliding = !launched;
   } else if (cut) {
     if (cut.holding && !holding) {
       cut.holding = false;
       cut.releasedAt = age;
     }
-    const travel = Math.atan2(cut.dirX, -cut.dirZ);
-    // The body can swing at most 100° past the line it is sliding on, so a
-    // long hold tightens into a U-turn rather than spinning on the spot.
-    if (cut.holding)
-      cut.target = travel + clamp(wrap(cut.target + steer * driftTurn * dt - travel), -maxSlip, maxSlip);
-    const slip = wrap(cut.target - travel);
+    // The body can swing at most 100° past the line it is sliding on and
+    // 190° from where the drift began, so a long hold ends in a U-turn
+    // rather than a spin. Kept unwrapped so the limit is a true total.
+    if (cut.holding) {
+      let next = cut.target + steer * driftTurn * dt;
+      const off = wrap(next - cut.travel);
+      next += clamp(off, -maxSlip, maxSlip) - off;
+      cut.target = cut.entry + clamp(next - cut.entry, -maxTurn, maxTurn);
+    }
+    const slip = wrap(cut.target - cut.travel);
     if (Math.abs(slip) > 0.05) cut.side = Math.sign(slip);
-    const launched = cut.launchedAt >= 0;
     // The camera chases the body round, a beat behind.
-    if (!launched || age - cut.launchedAt < 0.4) p.viewTurn = clamp(wrap(cut.target - yaw), -5 * dt, 5 * dt);
-    p.slide = cut.holding ? 1 : launched ? 0 : 1 - ramp(age, cut.releasedAt, cut.releasedAt + spinTime);
-    p.spin = cut.holding
-      ? 0
-      : launched
-        ? 1 - ease(ramp(age, cut.launchedAt, cut.launchedAt + 0.32))
-        : ramp(age, cut.releasedAt, cut.releasedAt + 0.06);
+    if (!launched || age - cut.launchedAt < 0.3) p.viewTurn = clamp(wrap(cut.target - yaw), -5 * dt, 5 * dt);
+    // A quick plant, then the legs scramble flat out the whole slide.
+    p.slide = launched ? 0 : 1 - ramp(age, 0, 0.12);
+    p.spin = launched ? 1 - ease(ramp(age, cut.launchedAt, cut.launchedAt + 0.3)) : ramp(age, 0.04, 0.14);
     p.skid = launched ? 1 - ease(ramp(age, cut.launchedAt, cut.launchedAt + 0.3)) : 1;
     if (launched)
       p.cutPace =
         cut.launchFrac + (1 - cut.launchFrac) * ease(ramp(age, cut.launchedAt, cut.launchedAt + recoverTime));
     sliding = !launched;
-    if (sliding) p.course = cut.target;
+    p.course = cut.target;
   }
   const intent = blocked ? 0 : sliding ? cut.side : steer;
   p.bank += (intent - p.bank) * (1 - Math.exp(-dt * (intent === 0 ? 16 : 7)));
   // Lead with a lean. A held key traces an arc; releasing it settles on the
   // new heading instead of snapping back to an axis.
   const rate = 2.38;
-  if (!cut || (cut.kick && age > 0.32) || (!cut.kick && cut.launchedAt >= 0 && age - cut.launchedAt >= 0.4))
-    p.viewTurn = rate * p.bank * dt;
+  const steady = !cut || (launched && age - cut.launchedAt >= 0.3);
+  if (steady) p.viewTurn = rate * p.bank * dt;
   if (sliding) return { ...command, x: 0, z: 0 };
   const heading = yaw + p.viewTurn;
-  if (p.course === null || p.speed < 0.35 || !forward) p.course = heading;
+  if (cut && launched && age - cut.launchedAt < 0.3) p.course = cut.target;
+  else if (p.course === null || p.speed < 0.35 || !forward) p.course = heading;
   else p.course += clamp(wrap(heading - p.course), -rate * dt, rate * dt);
   return { ...command, x: Math.sin(p.course) * forward, z: -Math.cos(p.course) * forward };
 }
 
-// Velocity during a cut, replacing the normal drive (including the launch
-// tick, so grip cannot blunt it). Returns false once the runner drives again.
+// Velocity during a cut, replacing the normal drive. Returns false once the
+// runner drives normally again.
 export function cutMotion(p, pace, ice, dt) {
   const cut = p.cut;
   if (!cut || cut.launchedAt >= 0) return false;
   const { age, kick } = cut;
   if (kick) {
-    if (age < plantTime) {
-      // Spring into the face and hold the plant against it.
-      const { face } = kick;
-      const gap = Math.max(0, Math.hypot(p.x - face.x, p.z - face.z) - 0.42);
-      const reach = Math.max(dt, plantTime - age);
-      p.vx = (-face.nx * gap) / reach;
-      p.vz = (-face.nz * gap) / reach;
+    if (age < kick.plant) {
+      // Feet on the wall: the push into it is absorbed, the slide along it
+      // continues while the legs load up.
+      const keep = 1 - 0.3 * (age / kick.plant);
+      p.vx = kick.tx * keep;
+      p.vz = kick.tz * keep;
       p.driving = true;
       return true;
     }
-    launch(p, kick.speed * kickBoost, cut);
+    p.vx = kick.vx;
+    p.vz = kick.vz;
+    cut.launchedAt = age;
+    cut.launchFrac = Math.hypot(kick.vx, kick.vz) / pace;
     return true;
   }
-  // Skate on the old line, curving slowly after the body while the key is
-  // held, scrubbing speed through the claws until it stops dead.
-  let speed = Math.max(0, p.vx * cut.dirX + p.vz * cut.dirZ);
-  if (cut.holding && speed > 0) {
-    const travel = Math.atan2(cut.dirX, -cut.dirZ);
-    const turned = travel + clamp(wrap(cut.target - travel), -slipRate * dt, slipRate * dt);
-    cut.dirX = Math.sin(turned);
-    cut.dirZ = -Math.cos(turned);
+  const hold = cut.holding ? age : cut.releasedAt;
+  if (!cut.holding) {
+    // Keep the slide's momentum through the release tick; from the next one
+    // the drive takes over with grip returning.
+    cut.launchedAt = age;
+    cut.launchFrac = clamp(Math.hypot(p.vx, p.vz) / pace, 0.3, 1);
+    return true;
   }
-  speed *= Math.exp(-dt * (ice ? 1.25 : 1.55));
-  if (speed < 0.45) speed = 0;
-  p.vx = cut.dirX * speed;
-  p.vz = cut.dirZ * speed;
+  // Split the motion along and across the body. Across: the old slide,
+  // bled off by friction. Along: the scramble, pushing toward a pace that
+  // fades the longer the drift is held.
+  const hx = Math.sin(cut.target),
+    hz = -Math.cos(cut.target);
+  let along = p.vx * hx + p.vz * hz;
+  let ax = p.vx - along * hx,
+    az = p.vz - along * hz;
+  const stop = ice ? 2.2 : 1.5;
+  const goal = pace * 0.78 * Math.max(0, 1 - hold / stop);
+  along =
+    along < goal ? Math.min(goal, along + scrambleAccel * dt) : Math.max(goal, along - (ice ? 2.5 : 4) * dt);
+  const grip = Math.exp(-dt * (ice ? 1 : 1.7) * (1 + hold));
+  ax *= grip;
+  az *= grip;
+  p.vx = along * hx + ax;
+  p.vz = along * hz + az;
+  const speed = Math.hypot(p.vx, p.vz);
+  if (goal === 0 && speed < 0.4) p.vx = p.vz = 0;
+  else if (speed > 1) {
+    cut.travel = Math.atan2(p.vx, -p.vz);
+    cut.dirX = p.vx / speed;
+    cut.dirZ = p.vz / speed;
+  }
   p.driving = true;
-  if (cut.holding || age < cut.releasedAt + spinTime) return true;
-  // Leave at whatever pace survived the slide, and never slower than a scramble.
-  cut.launchFrac = clamp(speed / pace, 0.35, 0.9);
-  launch(p, cut.launchFrac * pace, cut);
   return true;
-}
-
-function launch(p, speed, cut) {
-  cut.launchedAt = cut.age;
-  p.vx = Math.sin(cut.target) * speed;
-  p.vz = -Math.cos(cut.target) * speed;
 }

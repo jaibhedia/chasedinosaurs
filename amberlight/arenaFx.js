@@ -1,7 +1,6 @@
 import { T, range, PI, sin, cos, group, lit, mesh } from './shapes.js';
 import { blur, glow, canvasTex } from './effects.js';
 import { elevation } from './terrain.js';
-import { plantTime } from './turn.js';
 import { wallDent } from './dent.js';
 
 // The grooves are strips between consecutive pairs of foot positions.
@@ -115,7 +114,7 @@ export function turnMarks(stage, ground) {
     const face = cut?.kick?.face;
     const y = ground(p);
     // The dent forms as the foot slams into the face and outlives the kick.
-    if (face && age >= plantTime && face !== dented) {
+    if (face && cut.launchedAt >= 0 && face !== dented) {
       dented = face;
       dentClock = 0;
     }
@@ -136,7 +135,7 @@ export function turnMarks(stage, ground) {
       halo.material.opacity = 0.25 + 0.35 * pulse;
     }
     // Wall impact: shards and a white flash the moment the foot springs off.
-    const kickAt = plantTime;
+    const kickAt = cut?.kick ? cut.kick.plant : Infinity;
     flash.visible = !!face && age >= kickAt && age < kickAt + 0.3;
     if (flash.visible) {
       const u = (age - kickAt) / 0.3;
@@ -145,7 +144,7 @@ export function turnMarks(stage, ground) {
       flash.material.opacity = 0.8 * (1 - u);
     }
     // Drift: claws throw snow along the slide, then a puff on the launch.
-    if (cut && !face && p.slide > 0 && p.speed > 0.6) {
+    if (cut && !face && cut.launchedAt < 0 && p.speed > 0.6) {
       clock += dt;
       while (clock > 0.006) {
         clock -= 0.006;
