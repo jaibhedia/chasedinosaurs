@@ -10,15 +10,27 @@ export function controls(canvas, active, pause, changeView) {
   document.getElementById('cue').onpointerdown = () => {
     if (active()) requests.add('grab');
   };
+  // The drift button is held, not tapped: track the finger until it lifts.
+  let drifting;
   for (const name of actions) {
     const button = document.getElementById(name);
-    button.onpointerdown = () => {
-      if (active()) requests.add(name);
+    button.onpointerdown = (e) => {
+      if (!active()) return;
+      requests.add(name);
+      if (name === 'cut') {
+        drifting = e.pointerId;
+        button.setPointerCapture(e.pointerId);
+      }
     };
     button.onclick = (e) => {
       if (!e.detail && active()) requests.add(name);
     };
   }
+  const cutButton = document.getElementById('cut');
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
+    cutButton.addEventListener(type, (e) => {
+      if (/** @type {PointerEvent} */ (e).pointerId === drifting) drifting = undefined;
+    });
   let joystick,
     drag,
     axisX = 0,
@@ -34,7 +46,7 @@ export function controls(canvas, active, pause, changeView) {
       requests.clear();
       pressed.clear();
       axisX = axisY = 0;
-      joystick = drag = undefined;
+      joystick = drag = drifting = undefined;
       thumb.style.transform = '';
     },
     command(dt) {
@@ -44,6 +56,7 @@ export function controls(canvas, active, pause, changeView) {
         Number(keys.has('KeyS') || keys.has('ArrowDown')) -
         axisY;
       let right = Number(keys.has('KeyD')) - Number(keys.has('KeyA')) + axisX;
+      let drift = keys.has('Space') || drifting !== undefined;
       const pad = navigator.getGamepads?.()[0];
       if (pad) {
         const dead = (v) => (Math.abs(v) > 0.18 ? v : 0);
@@ -56,6 +69,7 @@ export function controls(canvas, active, pause, changeView) {
             pressed.add(name);
           } else pressed.delete(name);
         }
+        drift ||= !!pad.buttons[actions.indexOf('cut')]?.pressed;
       }
       input.yaw = wrap(input.yaw + turn * dt * 2.72);
       const throttle = Math.min(1, Math.hypot(right, forward));
@@ -64,6 +78,7 @@ export function controls(canvas, active, pause, changeView) {
         forward: forward < -0.2 ? -throttle : throttle,
         steer: Math.max(-1, Math.min(1, right)),
         cut: requests.delete('cut'),
+        drift,
         grab: requests.delete('grab'),
         tail: requests.delete('tail'),
         power: requests.delete('power'),
@@ -79,14 +94,14 @@ export function controls(canvas, active, pause, changeView) {
     if (!active() || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.code === 'Space') e.preventDefault();
     if (!e.repeat) {
-      if (e.code === 'Space') requests.add('power');
-      if (e.code === 'KeyE') requests.add('item');
-      if (e.code === 'KeyQ') requests.add('grab');
-      if (e.code === 'KeyR') requests.add('cut');
+      if (e.code === 'Space') requests.add('cut');
+      if (e.code === 'KeyE') requests.add('power');
+      if (e.code === 'KeyQ') requests.add('item');
+      if (e.code === 'KeyF') requests.add('grab');
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') requests.add('tail');
       if (e.code === 'KeyC') changeView();
       if (e.code === 'KeyP' || e.code === 'Escape') pause();
-      if (e.code === 'KeyF') document.querySelector('#stats').toggleAttribute('hidden');
+      if (e.code === 'Backquote') document.querySelector('#stats').toggleAttribute('hidden');
     }
     keys.add(e.code);
   });
@@ -100,6 +115,10 @@ export function controls(canvas, active, pause, changeView) {
   });
   document.addEventListener('mousemove', (e) => {
     if (active() && document.pointerLockElement === canvas) look(e.movementX, e.movementY, 0.0029);
+  });
+  // With the mouse captured, a left click grabs or saves.
+  document.addEventListener('mousedown', (e) => {
+    if (active() && e.button === 0 && document.pointerLockElement === canvas) requests.add('grab');
   });
   function move(e) {
     if (e.pointerId === joystick) {

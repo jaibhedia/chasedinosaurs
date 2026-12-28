@@ -1,7 +1,8 @@
 import { T, range, PI, sin, cos, group, lit, mesh } from './shapes.js';
 import { blur, glow, canvasTex } from './effects.js';
 import { elevation } from './terrain.js';
-import { plantTime, slideTime } from './turn.js';
+import { plantTime } from './turn.js';
+import { wallDent } from './dent.js';
 
 // The grooves are strips between consecutive pairs of foot positions.
 // Sample the terrain along both edges so they climb ramps with the runner.
@@ -39,44 +40,7 @@ export function turnMarks(stage, ground) {
     }),
   );
   tracks.frustumCulled = false;
-  const fracture = canvasTex((ctx) => {
-    let seed = 421;
-    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    ctx.beginPath();
-    for (let i = 0; i < 9; i++) {
-      const a = i * 2.4;
-      let x = 64,
-        y = 64;
-      ctx.moveTo(x, y);
-      for (let j = 0; j < 5; j++) {
-        const turn = a + rnd() * 1.2 - 0.6;
-        x += cos(turn) * 12;
-        y += sin(turn) * 12;
-        ctx.lineTo(x, y);
-        if (j === 1 || j === 3) {
-          ctx.lineTo(x + cos(turn + 1) * 13, y + sin(turn + 1) * 13);
-          ctx.moveTo(x, y);
-        }
-      }
-    }
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = '#02223a';
-    ctx.lineWidth = 6;
-    ctx.stroke();
-    ctx.strokeStyle = '#7ff4ff';
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
-  });
-  const crack = mesh(
-    stage,
-    new T.PlaneGeometry(1.26, 1.05),
-    new T.MeshBasicMaterial({
-      map: fracture,
-      transparent: true,
-      depthWrite: false,
-      side: T.DoubleSide,
-    }),
-  );
+  const dent = wallDent(stage, ground);
   // A pulsing target on the surface whenever a kick is available.
   const marker = group(stage);
   // Drawn over the runner: from the chase camera Doux usually stands between
@@ -135,6 +99,8 @@ export function turnMarks(stage, ground) {
     last = null,
     cursor = 0,
     previous = Infinity,
+    dented = null,
+    dentClock = 0,
     clock = 0;
   return (p, time, dt = 0) => {
     if (runner !== p) {
@@ -142,20 +108,19 @@ export function turnMarks(stage, ground) {
       last = null;
       born.fill(-10);
       life.fill(0);
+      dented = null;
     }
     const cut = p.cut;
     const age = cut?.age ?? Infinity;
     const face = cut?.kick?.face;
     const y = ground(p);
-    crack.visible = !!face && age < 1.5;
-    if (crack.visible) {
-      const { x, z, nx, nz } = face;
-      crack.position.set(x + nx * 0.06, elevation(x, z) + 0.62, z + nz * 0.06);
-      crack.rotation.y = Math.atan2(nx, nz);
-      crack.scale.setScalar(age < plantTime ? 0.5 : 0.8 + 1.3 * Math.min(1, (age - plantTime) * 16));
-      crack.material.color.setHex(face.ice ? 0xffffff : 0xffc27a);
-      crack.material.opacity = Math.min(1, (1.5 - age) * 1.6);
+    // The dent forms as the foot slams into the face and outlives the kick.
+    if (face && age >= plantTime && face !== dented) {
+      dented = face;
+      dentClock = 0;
     }
+    dentClock += dt;
+    dent(dented, dentClock, dt, emit);
     const target = !cut && p.brace;
     marker.visible = !!target;
     if (target) {
@@ -176,29 +141,11 @@ export function turnMarks(stage, ground) {
     if (flash.visible) {
       const u = (age - kickAt) / 0.3;
       flash.position.set(face.x + face.nx * 0.2, elevation(face.x, face.z) + 0.62, face.z + face.nz * 0.2);
-      flash.scale.setScalar(0.6 + 3.2 * u);
-      flash.material.opacity = 1 - u;
+      flash.scale.setScalar(0.4 + 1.6 * u);
+      flash.material.opacity = 0.8 * (1 - u);
     }
-    if (face && previous < kickAt && age >= kickAt)
-      for (let i = 0; i < 30; i++) {
-        const spread = range(-1, 1),
-          lift = range(1.2, 3.6),
-          out = range(1.5, 4.2);
-        emit(
-          face.x + face.nx * 0.1,
-          elevation(face.x, face.z) + range(0.3, 0.9),
-          face.z + face.nz * 0.1,
-          face.nx * out + face.nz * spread * 2.4,
-          lift,
-          face.nz * out - face.nx * spread * 2.4,
-          face.ice ? 0.75 : 0.9,
-          face.ice ? 0.97 : 0.75,
-          face.ice ? 1 : 0.5,
-          range(0.4, 0.75),
-        );
-      }
     // Drift: claws throw snow along the slide, then a puff on the launch.
-    if (cut && !face && age < slideTime && p.speed > 0.6) {
+    if (cut && !face && p.slide > 0 && p.speed > 0.6) {
       clock += dt;
       while (clock > 0.006) {
         clock -= 0.006;
@@ -219,7 +166,7 @@ export function turnMarks(stage, ground) {
         );
       }
     }
-    if (cut && !face && previous < slideTime && age >= slideTime)
+    if (cut && !face && previous < 0 && cut.launchedAt >= 0)
       for (let i = 0; i < 18; i++) {
         const a = cut.target + PI + range(-0.9, 0.9);
         emit(
@@ -235,7 +182,7 @@ export function turnMarks(stage, ground) {
           range(0.3, 0.6),
         );
       }
-    previous = age;
+    previous = cut ? cut.launchedAt : Infinity;
     let alive = false;
     for (let k = 0; k < sparks; k++) {
       if (life[k] <= 0) {

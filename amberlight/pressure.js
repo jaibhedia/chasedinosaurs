@@ -47,8 +47,7 @@ export function pressure(coarse) {
   fire(embers);
   let heat = 0,
     burst = null,
-    runner,
-    kicked;
+    runner;
   return (game, dt, reduced) => {
     const { duel, owner } = game;
     if (runner !== game.players[0]) {
@@ -88,17 +87,6 @@ export function pressure(coarse) {
       void release.offsetWidth;
       release.classList.add('pop');
     }
-    // The same pop, smaller, the instant a foot springs off a wall.
-    const cut = runner.cut;
-    if (cut?.kick && cut.launched && kicked !== cut) {
-      kicked = cut;
-      if (!duel || duel.result) {
-        burst = { duel, word: 'Wall kick!', won: true, until: game.field.elapsed + 650 };
-        release.classList.remove('pop');
-        void release.offsetWidth;
-        release.classList.add('pop');
-      }
-    }
     const grabbing = owner === 1 && game.canGrab;
     let label = '',
       kind = '';
@@ -123,7 +111,7 @@ export function pressure(coarse) {
     if (!label) return;
     if (cue.textContent !== label) cue.textContent = label;
     if (release.dataset.kind !== kind) release.dataset.kind = kind;
-    cue.dataset.key = coarse ? 'Tap' : navigator.getGamepads?.()[0] ? 'A' : 'Q';
+    cue.dataset.key = coarse ? 'Tap' : navigator.getGamepads?.()[0] ? 'A' : 'F';
     if (incoming) cue.style.setProperty('--time', `${100 * (1 - duel.age / swipeTime)}%`);
   };
 }

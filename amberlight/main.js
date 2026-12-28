@@ -8,7 +8,7 @@ import { makeGrade } from './grade.js';
 import { controls } from './controls.js';
 import { rig } from './stride.js';
 import { arena, newRound, tick, duration, modelScale, wrap } from './match.js';
-import { cutDuration, plantTime, slideTime } from './turn.js';
+
 import { pressure } from './pressure.js';
 import { gates, bridges, bounds, spread } from './terrain.js';
 import { exitTime } from './powers.js';
@@ -76,14 +76,14 @@ function hud(game, input, world) {
   $('cut').classList.toggle('lit', !!d.brace);
   $('cut').classList.toggle('spent', !!d.cut);
   $('cut').querySelector('span').textContent = d.cut
-    ? d.cut.age < 0.55
-      ? d.cut.kick
-        ? 'Wall kick!'
-        : 'Skidding'
-      : `Cut ${(cutDuration - d.cut.age).toFixed(1)}s`
+    ? d.cut.kick
+      ? 'Kicked off'
+      : d.cut.launchedAt < 0
+        ? 'Drifting'
+        : 'Recovering'
     : d.brace
       ? 'Wall kick'
-      : 'Sharp turn';
+      : 'Drift';
   powerLabel.textContent = d.power
     ? `Speed ${d.power.toFixed(1)}s`
     : d.cooldown
@@ -245,7 +245,7 @@ async function start() {
     const portrait = camera.aspect < 1.16;
     // Punch the lens on a launch: hard off a wall, softer out of a drift.
     const cut = p.cut;
-    const sprung = cut ? cut.age - (cut.kick ? plantTime : slideTime) : -1;
+    const sprung = cut && cut.launchedAt >= 0 ? cut.age - cut.launchedAt : -1;
     const punch = sprung >= 0 && sprung < 0.5 ? (1 - sprung / 0.5) * (cut.kick ? 11 : 5) : 0;
     const fov =
       (input.first ? 76 : portrait ? 74 : 56) +

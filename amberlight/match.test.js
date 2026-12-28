@@ -42,76 +42,149 @@ test('steering banks into a gradual arc instead of snapping to a new heading', (
   assert.ok(p.speed > 8);
 });
 
-test('a drift slides on the old line facing the new one, then launches slow and recovers', () => {
+// Run north at full pace on open snow, then hold the drift for `hold` seconds.
+function drift(hold, icy = false) {
   const game = newRound(12),
-    world = arena(ice),
+    world = arena({ ...ice, icy: () => icy }),
     control = { yaw: 0 };
   game.think = 10;
   const p = game.players[0];
   Object.assign(p, { x: 0, z: 15, angle: 0 });
   carve(game, world, 60, control);
   const top = p.speed;
-  control.at = (i) => ({ steer: 1, cut: i === 0 });
-  // Mid-slide: still travelling north, body already swung to face east.
-  carve(game, world, 20, control);
-  assert.ok(p.cut && !p.cut.kick);
-  assert.ok(-p.vz / Math.hypot(p.vx, p.vz) > 0.99);
-  assert.ok(p.speed < top * 0.75 && p.speed > top * 0.3);
-  assert.ok(p.angle > 1.3);
-  assert.ok(p.skid === 1 && p.slide > 0);
-  // Just after the slide: moving east, at roughly half pace.
-  carve(game, world, 15, control);
-  assert.ok(p.cut.launched);
-  assert.ok(p.vx / Math.hypot(p.vx, p.vz) > 0.97);
-  assert.ok(p.speed < top * 0.7);
-  assert.ok(control.yaw > 1.2 && control.yaw < Math.PI / 2);
-  control.at = undefined;
-  carve(game, world, 10, control);
-  assert.ok(Math.abs(control.yaw - Math.PI / 2) < 0.06);
+  const ticks = Math.round(hold * 90);
+  let n = 0;
+  control.at = () => {
+    const i = n++;
+    return { steer: i < ticks ? 1 : 0, drift: i < ticks, cut: i === 0 };
+  };
+  return { game, world, control, p, top, ticks };
+}
+
+test('a held drift slides on the old line while the body swings, sharper and slower the longer it is held', () => {
+  const turns = [],
+    speeds = [];
+  for (const hold of [0.15, 0.35, 0.7]) {
+    const { game, world, control, p, ticks } = drift(hold);
+    carve(game, world, ticks, control);
+    // Still skating north, facing well round to the east.
+    assert.ok(p.cut && !p.cut.kick && p.cut.holding);
+    assert.ok(-p.vz / Math.hypot(p.vx, p.vz) > 0.8);
+    assert.ok(p.angle > 0.3);
+    assert.equal(p.skid, 1);
+    speeds.push(p.speed);
+    carve(game, world, 20, control);
+    assert.ok(p.cut.launchedAt >= 0);
+    turns.push(Math.atan2(p.vx, -p.vz));
+  }
+  assert.ok(turns[0] < turns[1] && turns[1] < turns[2]);
+  assert.ok(speeds[0] > speeds[1] && speeds[1] > speeds[2]);
+  assert.ok(turns[0] < 0.9 && turns[2] > 1.8);
+});
+
+test('releasing a drift wheel-spins briefly, launches along the body and recovers within two seconds', () => {
+  const { game, world, control, p, top, ticks } = drift(0.35);
+  carve(game, world, ticks + 6, control);
+  assert.ok(p.spin > 0 && p.cut.launchedAt < 0);
+  carve(game, world, 8, control);
+  const heading = p.cut.target;
+  assert.ok(p.cut.launchedAt >= 0);
+  assert.ok(Math.cos(Math.atan2(p.vx, -p.vz) - heading) > 0.99);
+  assert.ok(p.speed < top * 0.6);
   carve(game, world, 160, control);
   assert.equal(p.cut, null);
-  assert.equal(p.skid, 0);
   assert.ok(p.speed > top * 0.97);
 });
 
-test('a wall kick plants against the face, then springs off faster and away from it', () => {
+test('holding a drift too long scrubs to a dead stop on snow and on ice', () => {
+  for (const { icy, seconds } of [
+    { icy: false, seconds: 1.8 },
+    { icy: true, seconds: 2.6 },
+  ]) {
+    const { game, world, control, p } = drift(4, icy);
+    carve(game, world, Math.round(seconds * 90), control);
+    assert.ok(p.cut.holding);
+    assert.equal(Math.hypot(p.vx, p.vz), 0);
+  }
+});
+
+test('a wall kick needs forward, a direction and the drift key, and mirrors the approach', () => {
+  const start = { x: -4, z: -2.75, vz: -7, vx: 0, angle: 0, speed: 7, driving: true };
+  // Without a direction the press near the wall only starts a drift.
+  {
+    const game = newRound(12),
+      world = arena(field),
+      control = { yaw: 0, at: (i) => ({ drift: true, cut: i === 0 }) };
+    game.think = 10;
+    Object.assign(game.players[0], start);
+    carve(game, world, 1, control);
+    assert.ok(game.players[0].cut && !game.players[0].cut.kick);
+  }
   const game = newRound(12),
     world = arena(field),
     control = { yaw: 0 };
   game.think = 10;
   const p = game.players[0];
-  Object.assign(p, { x: -4, z: -2.75, vz: -7, angle: 0, speed: 7, driving: true });
+  Object.assign(p, start);
   const face = field.iceFace(p);
   assert.ok(face?.ice);
-  control.at = (i) => ({ steer: 1, cut: i === 0 });
+  control.at = (i) => ({ steer: 1, drift: i < 3, cut: i === 0 });
   carve(game, world, 1, control);
   assert.ok(p.cut?.kick);
+  // Running almost straight at the face rebounds almost straight back.
+  const into = Math.atan2(0, 7);
+  assert.ok(Math.cos(p.cut.target - (into + Math.PI)) > 0.75);
   assert.ok(Math.hypot(p.vx, p.vz) < 5);
   carve(game, world, 14, control);
-  assert.ok(p.cut.launched);
-  assert.ok(p.vx * face.nx + p.vz * face.nz > 2);
-  assert.ok(p.speed > 7.5);
-  assert.ok(p.cutPace > 1);
+  assert.ok(p.cut.launchedAt >= 0);
+  assert.ok(p.vx * face.nx + p.vz * face.nz > 4);
+  assert.ok(p.speed > 9);
+  assert.ok(p.cutPace > 1.4);
   carve(game, world, 90, control);
-  assert.ok(p.cutPace < 1.01);
+  assert.equal(p.cut, null);
 });
 
-test('pillars, trunks and halls are kick surfaces too, and a cut with no steer kicks along the wall', () => {
+test('a kick carries the runner several strides further than running on', () => {
+  const travel = [];
+  for (const kick of [false, true]) {
+    const game = newRound(12),
+      world = arena(field),
+      control = { yaw: 0 };
+    game.think = 10;
+    const p = game.players[0];
+    Object.assign(p, { x: -4, z: -1.6, vz: -7.5, angle: 0, speed: 7.5, driving: true });
+    carve(game, world, 12, control);
+    const x = p.x,
+      z = p.z;
+    control.at = (i) => ({ steer: kick ? 1 : 0, drift: kick && i < 3, cut: kick && i === 0 });
+    carve(game, world, 70, control);
+    travel.push(Math.hypot(p.x - x, p.z - z));
+  }
+  assert.ok(travel[1] > travel[0] + 2.4);
+});
+
+test('pillars, trunks and halls are kick surfaces, and a glancing run peels off along them', () => {
   const game = newRound(12),
     world = arena(field),
     control = { yaw: 0 };
   game.think = 10;
   const p = game.players[0];
   const post = field.walls.find((o) => field.edge(o.x, o.z + o.r + 1).distance > 1.2 && o.r < 0.6);
-  Object.assign(p, { x: post.x + 0.3, z: post.z + post.r + 0.75, vz: -7, angle: 0, speed: 7, driving: true });
+  Object.assign(p, {
+    x: post.x + post.r + 0.45,
+    z: post.z + 0.35,
+    vz: -7,
+    angle: 0,
+    speed: 7,
+    driving: true,
+  });
   const face = field.iceFace(p);
   assert.equal(face.ice, false);
-  control.at = (i) => ({ cut: i === 0 });
+  control.at = (i) => ({ steer: -1, drift: true, cut: i === 0 });
   carve(game, world, 1, control);
   assert.ok(p.cut?.kick);
-  // Passing on the east side heading north, the kick carries on east.
-  assert.equal(p.cut.side, 1);
-  assert.ok(p.cut.target > 1.4 && p.cut.target < 2);
+  // Approaching north past its east flank, the spring keeps going roughly north-east.
+  assert.ok(p.cut.target > 0 && p.cut.target < 1.6);
 });
 
 test('a direct run wins the pickup, Mort pursues, scores and stops at the buzzer', () => {
