@@ -256,8 +256,9 @@ async function start() {
     if (fp) {
       // One dip per plant; lateral motion alternates with the leading foot.
       const strength = reduced.matches ? 0 : gait.amount * (1 + 0.65 * gait.drive);
-      const sway = strength * Math.sin(p.phase * Math.PI * 2);
-      const impact = strength * gait.beat;
+      // Alternating steps sway; a bound only rises and lands.
+      const sway = strength * Math.sin(p.phase * Math.PI * 2) * (1 - gait.bound);
+      const impact = strength * gait.beat * (1 + 0.6 * gait.bound);
       pitch += impact * 0.012;
       roll = 0.014 * sway;
       camera.position.set(

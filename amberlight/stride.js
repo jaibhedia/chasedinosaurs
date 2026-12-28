@@ -202,21 +202,30 @@ export function rig(model, mort, ground, stamp) {
     const t = player.phase,
       drive = player.effort * amount;
     const stride = player.stride / modelScale;
-    // Two hind-leg pushes, a shorter gathering step and a long suspended
-    // extension. Keep phase continuous between the jog, bound and skid.
-    const stance = Math.min(
-      (mort ? 0.48 : 0.42) - 0.17 * drive,
-      ((mort ? 1.58 : 1.28) + 0.25 * drive) / stride,
-    );
-    const lead = 0.5 - (mort ? 0.07 : 0.096) * drive;
-    const step = (t - stance / 2) * tau;
-    const cycle = (t + 1 - stance / 2) % 1;
-    const flight = cycle < lead ? cycle / lead : (cycle - lead) / (1 - lead);
-    const beat = Math.cos(flight * tau);
-    const extend = drive * Math.sin(flight * Math.PI) ** 2 * (cycle < lead ? 0.36 : 1);
     const scramble = player.skid * amount;
     const kick = player.cut?.kick ? Math.sin(Math.PI * Math.min(1, player.cut.age / 0.31)) : 0;
-    const weight = Math.cos(step) * amount;
+    // At speed the alternating run becomes a bound, like a cheetah's hind
+    // legs: both feet strike almost together, then the body leaps. Mort keeps
+    // a wider stagger, closer to a heavy half-bound.
+    const bound = smooth(drive, 0.3, 0.85) * (1 - scramble);
+    const stagger = 0.5 - (0.5 - (mort ? 0.11 : 0.055)) * bound;
+    const stance = Math.min(
+      (mort ? 0.48 : 0.42) - 0.21 * bound,
+      ((mort ? 1.58 : 1.28) + 0.25 * drive) / stride,
+    );
+    const step = (t - stance / 2) * tau;
+    // u = 0 at the centre of the shared support, 0.5 at the top of the leap.
+    // Push-off stretches the body (u ≈ 0.25); the legs gather under the
+    // curled spine before landing (u ≈ 0.75).
+    const u = (t - (stance - stagger * bound) / 2 + 2) % 1;
+    const leap = Math.sin(u * tau);
+    // Short compression on landing, a taller arc through the air.
+    const vault = -Math.cos(u * tau);
+    const jogBeat = Math.cos(step * 2);
+    const beat = jogBeat + (Math.cos(u * tau) - jogBeat) * bound;
+    const extend = bound * Math.max(0, leap);
+    const gather = bound * Math.max(0, -leap);
+    const weight = Math.cos(step) * amount * (1 - bound);
     const strike =
       duel && duel.from !== index
         ? smooth(duel.age, 0, swipeTime) * (1 - smooth(duel.age, swipeTime, swipeTime + recovery))
@@ -226,9 +235,9 @@ export function rig(model, mort, ground, stamp) {
     // Mort sinks into a heavy plant and rocks shoulder to shoulder. Doux
     // folds the heels higher, lowers the head and tucks the arms at speed.
     const bob =
-      (mort ? -0.115 * beat - 0.029 * Math.cos(step * 4) : -0.086 * beat) * amount -
-      0.08 * drive +
-      0.17 * extend -
+      (mort ? -0.115 * jogBeat - 0.029 * Math.cos(step * 4) : -0.086 * jogBeat) * amount * (1 - bound) +
+      bound * (vault > 0 ? (mort ? 0.24 : 0.32) * vault : (mort ? 0.1 : 0.08) * vault) -
+      0.04 * drive -
       0.16 * scramble +
       0.12 * kick -
       0.085 * dive -
@@ -249,13 +258,15 @@ export function rig(model, mort, ground, stamp) {
       player.bank * 0.11 * scramble +
       weight * (mort ? 0.091 : 0.057) +
       player.stumble * 1.05 * (c * player.pushX + s * player.pushZ);
-    const twist = Math.sin(step - 0.32) * amount * (mort ? 0.042 : 0.065) - bank * 0.024 + 0.21 * lash;
+    const twist =
+      Math.sin(step - 0.32) * amount * (mort ? 0.042 : 0.065) * (1 - bound) - bank * 0.024 + 0.21 * lash;
+    // Nose lifts as the legs drive back, then dips as the spine curls.
     const pitch =
       slope * 0.63 +
       (mort ? -0.065 : -0.128) * drive +
-      (mort ? 0.038 : 0.021) * beat * amount -
-      0.085 * extend +
-      0.074 * drive * Math.sin(flight * tau) +
+      (mort ? 0.038 : 0.021) * jogBeat * amount * (1 - bound) +
+      (mort ? 0.1 : 0.15) * extend -
+      (mort ? 0.14 : 0.2) * gather +
       0.105 * scramble -
       0.115 * launch -
       0.13 * dive -
@@ -268,11 +279,12 @@ export function rig(model, mort, ground, stamp) {
     );
     for (let i = 0; i < 2; i++) {
       const base = 1 + 4 * i,
-        phase = (t + i * (1 - lead)) % 1;
+        phase = (t + i * stagger) % 1;
       const swing = Math.max(0, (phase - stance) / (1 - stance));
       const reach = (stride * stance) / 2;
       const sweep = swing
-        ? reach * Math.cos(Math.PI * swing) + ((mort ? 0.17 : 0.28) + 0.34 * drive) * Math.sin(tau * swing)
+        ? reach * Math.cos(Math.PI * swing) +
+          ((mort ? 0.17 : 0.28) + 0.2 * drive + (mort ? 0.32 : 0.46) * bound) * Math.sin(tau * swing)
         : stride * phase - reach;
       const side = i ? -0.326 : 0.348;
       const outside = side * player.bank < 0;
@@ -315,11 +327,12 @@ export function rig(model, mort, ground, stamp) {
         to[3][0] - y * rest[3][0] + sin * rest[3][1],
         to[3][1] - sin * rest[3][0] - y * rest[3][1],
       );
+      // Both forearms reach together on the push and snap back on the gather.
       const arm = bones[9 + i].matrix.makeRotationX(
-        -(mort ? 0.2 : 0.36) * amount * Math.cos(phase * tau - 0.3) +
-          0.38 * extend +
+        -(mort ? 0.2 : 0.36) * amount * Math.cos(phase * tau - 0.3) * (1 - bound) +
+          (mort ? 0.5 : 0.78) * bound * leap +
           (outside ? 0.65 : -0.3) * scramble -
-          drive * (mort ? 0.16 : 0.48) +
+          drive * (mort ? 0.16 : 0.48) * (1 - 0.55 * bound) +
           strike * 1.55 -
           0.45 * dive,
       );
@@ -331,7 +344,7 @@ export function rig(model, mort, ground, stamp) {
     }
     for (let j = 1; j <= 3; j++) {
       const bend =
-        ((Math.sin(t * tau - 0.58 * j) * (mort ? 0.085 : 0.145) * amount * (1 - 0.53 * drive) +
+        ((Math.sin(t * tau - 0.58 * j) * (mort ? 0.085 : 0.145) * amount * (1 - 0.53 * drive) * (1 - bound) +
           Math.sin(time * 1.9) * 0.029 +
           player.turn * 0.041 -
           player.bank * (0.32 + scramble * 0.43) +
@@ -339,7 +352,14 @@ export function rig(model, mort, ground, stamp) {
           j) /
         3;
       const tail = bones[10 + j].matrix.makeRotationFromEuler(
-        new T.Euler(0.46 * slope - 0.077 * drive * Math.sin(tau * t - 0.48 * j), bend, 0),
+        // The tail whips opposite the spine as a counterweight, lagging by segment.
+        new T.Euler(
+          0.46 * slope -
+            0.077 * drive * Math.sin(tau * t - 0.48 * j) * (1 - bound) -
+            (mort ? 0.09 : 0.13) * bound * Math.sin(u * tau - 0.55 * j),
+          bend,
+          0,
+        ),
       );
       tail.setPosition(
         -0.58 * Math.sin(bend) + shift * (1 - j / 3),
@@ -348,6 +368,6 @@ export function rig(model, mort, ground, stamp) {
       );
     }
     bones.forEach((b) => (b.matrixWorldNeedsUpdate = true));
-    return { amount, beat, drive, weight, launch };
+    return { amount, beat, drive, weight, launch, bound };
   };
 }

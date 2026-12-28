@@ -44,7 +44,8 @@ export function animateHands(camera, stage) {
       }
       const swipe = !defending && sign === side ? reach : 0;
       const hold = carrying ? (catching ? release : losing ? 1 - release : 1) : 0;
-      const swing = motion * Math.sin(d.phase * 2 * Math.PI) * gait.amount * sign;
+      const pump = Math.sin(d.phase * 2 * Math.PI);
+      const swing = motion * gait.amount * pump * (sign + (1 - sign) * (gait.bound ?? 0));
       const x = lerp(
         Math.min(0.315, camera.aspect * 0.204),
         0.113 * width + sign * shift * 0.55 * width,
