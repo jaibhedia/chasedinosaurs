@@ -123,8 +123,8 @@ export function turnMarks(stage, ground) {
     const age = cut?.age ?? Infinity;
     const w = cut?.wall;
     const y = ground(p);
-    if (w && w.first !== landedOn) {
-      landedOn = w.first;
+    if (w?.planted && w.planted !== landedOn) {
+      landedOn = w.planted;
       landClock = 0;
     }
     if (w?.jumped && w.jumped !== sprangFrom) {
@@ -156,7 +156,7 @@ export function turnMarks(stage, ground) {
       halo.material.opacity = 0.25 + 0.35 * pulse;
     }
     // Frost kicked off the face by each step of the wall run.
-    if (w && (w.phase === 'mount' || w.phase === 'run')) {
+    if (w?.phase === 'plant') {
       clock += dt;
       while (clock > 0.035) {
         clock -= 0.035;
@@ -175,7 +175,7 @@ export function turnMarks(stage, ground) {
       }
     }
     // A white flash where the feet leave the wall.
-    const sprung = w && w.phase !== 'mount' && w.phase !== 'run' ? age - w.phaseAt : Infinity;
+    const sprung = w?.phase === 'air' ? age - w.phaseAt : Infinity;
     flash.visible = !!w?.jumped && w.phase === 'air' && sprung < 0.25;
     if (flash.visible) {
       const u = sprung / 0.25;

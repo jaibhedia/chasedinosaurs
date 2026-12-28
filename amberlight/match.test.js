@@ -138,7 +138,7 @@ function wallRun(vx, vz, hold) {
   control.at = wallJump(hold);
   /** @type {Record<string, number>} */
   const seen = {};
-  const track = { air: 0, roll: 0, start: null, along: 0, speed: 0, away: 0 };
+  const track = { air: 0, roll: 0, start: null, along: 0, speed: 0, away: 0, crouchAir: 0 };
   for (let i = 0; i < 200; i++) {
     carve(game, world, 1, control);
     const w = p.cut?.wall;
@@ -146,10 +146,10 @@ function wallRun(vx, vz, hold) {
     seen[w.phase] ??= i / 90;
     track.air = Math.max(track.air, p.air);
     track.roll = Math.max(track.roll, Math.abs(p.roll));
-    if (w.phase === 'run') {
-      track.start ??= { x: p.x, z: p.z };
+    track.start ??= { x: p.x, z: p.z };
+    if (w.phase !== 'air' && w.phase !== 'landed')
       track.along = Math.hypot(p.x - track.start.x, p.z - track.start.z);
-    }
+    if (w.phase === 'crouch') track.crouchAir = Math.max(track.crouchAir, p.air);
     if (w.phase === 'landed') {
       // Measure against the face where the feet left it; walls curve.
       const off = w.jumped ?? face;
@@ -177,13 +177,16 @@ test('a wall jump only starts on contact; short of the wall the input drifts int
   assert.ok(p.cut && !p.cut.wall);
 });
 
-test('two steps tilted on the face, one step in the air, then running at speed', () => {
-  const { seen, air, roll, speed, away } = wallRun(5.66, -5.66, 2);
-  const step = 0.22;
-  assert.equal(seen.mount, 0);
-  assert.ok(Math.abs(seen.air - 2 * step) < 0.012);
-  assert.ok(Math.abs(seen.landed - seen.air - step) < 0.012);
-  assert.ok(air > 0.4 && air < 0.6);
+test('crouch, leap onto the face, a split second planted, a one-step jump, then running at speed', () => {
+  const { seen, air, roll, speed, away, crouchAir } = wallRun(5.66, -5.66, 2);
+  const near = (a, b) => Math.abs(a - b) < 0.012;
+  assert.equal(seen.crouch, 0);
+  assert.equal(crouchAir, 0);
+  assert.ok(near(seen.leap, 0.1));
+  assert.ok(near(seen.plant, 0.24));
+  assert.ok(near(seen.air - seen.plant, 0.12));
+  assert.ok(near(seen.landed - seen.air, 0.22));
+  assert.ok(air > 0.45 && air < 0.65);
   assert.ok(roll > 0.95);
   assert.ok(speed > 8 * 0.95);
   assert.ok(away > 0.4);

@@ -15,16 +15,16 @@ const driftTurn = 2.9;
 const maxSlip = 1.75;
 const maxTurn = 3.3;
 const scrambleAccel = 7;
-// Wall jump, like a wall run in a platformer: on contact the runner leaps
-// onto the face, body tilted and feet on it, takes exactly two steps along
-// it, then springs off at an angle and lands one step later, running at
-// speed. A step is one footfall of the full-speed run.
+// Wall jump: a crouch on the hind legs, a leap up onto the face, a split
+// second with both feet on it, then a one-step jump back down in the new
+// direction, landing at running speed. A step is one full-speed footfall.
 export const contactReach = 0.62;
 export const stepTime = 0.22;
-export const mountTime = 0.12;
 export const wallTilt = 1.05;
-const wallSteps = 2;
-const wallHeight = 0.5;
+export const crouchTime = 0.1;
+export const leapTime = 0.14;
+export const plantTime = 0.12;
+const wallHeight = 0.55;
 const jumpAngle = 0.84;
 const gravity = 22;
 const standOff = 0.42;
@@ -68,7 +68,6 @@ function mount(p, face, steer) {
   }
   return {
     face,
-    first: face,
     jumped: null,
     nx,
     nz,
@@ -76,7 +75,8 @@ function mount(p, face, steer) {
     tz,
     run: Math.max(Math.abs(p.vx * tx + p.vz * tz), 0.6 * speed, 4.5),
     entry: speed,
-    phase: 'mount',
+    phase: 'crouch',
+    planted: null,
     phaseAt: 0,
     vx: 0,
     vz: 0,
@@ -262,9 +262,14 @@ export function cutMotion(p, pace, ice, dt, world) {
 
 function wallMotion(p, cut, pace, dt, world) {
   const w = cut.wall;
-  const t = cut.age - w.phaseAt;
-  if (w.phase === 'mount' || w.phase === 'run') {
-    // Follow the face round its curve, keeping the same running direction.
+  let t = cut.age - w.phaseAt;
+  const next = (phase) => {
+    w.phase = phase;
+    w.phaseAt = cut.age;
+    t = 0;
+  };
+  if (w.phase !== 'air') {
+    // Track the face round its curve, keeping the same running direction.
     const face = world?.iceFace?.(p);
     const near = face && Math.hypot(p.x - face.x, p.z - face.z) < 1;
     if (near) {
@@ -276,20 +281,31 @@ function wallMotion(p, cut, pace, dt, world) {
       w.tz = face.nx * sign;
       w.side = Math.sign(w.tz * w.nx - w.tx * w.nz) || w.side;
     }
-    if (w.phase === 'mount') {
-      p.air = wallHeight * ease(Math.min(1, t / mountTime));
-      p.roll = w.side * wallTilt * ease(Math.min(1, t / mountTime));
-      if (t >= mountTime) {
-        w.phase = 'run';
-        w.phaseAt = cut.age;
+    const gap = Math.hypot(p.x - w.face.x, p.z - w.face.z) - standOff;
+    let pull = 0;
+    if (w.phase === 'crouch') {
+      // Load the hind legs, still carried along by the approach.
+      p.air = p.roll = 0;
+      w.run *= Math.exp(-dt * 1.2);
+      if (t >= crouchTime) next('leap');
+    }
+    if (w.phase === 'leap') {
+      // Up and across onto the face, tilting into it on the way.
+      const u = Math.min(1, t / leapTime);
+      p.air = wallHeight * Math.sin((u * Math.PI) / 2);
+      p.roll = w.side * wallTilt * ease(u);
+      pull = gap / Math.max(dt, leapTime - t);
+      if (t >= leapTime) {
+        next('plant');
+        w.planted = w.face;
       }
-    } else {
-      const runTime = wallSteps * stepTime - mountTime;
-      w.run *= Math.exp(-dt * 0.35);
-      p.air = wallHeight - 0.08 * Math.min(1, t / runTime);
+    }
+    if (w.phase === 'plant') {
+      // A split second with both feet on the wall.
+      p.air = wallHeight;
       p.roll = w.side * wallTilt;
-      if (t >= runTime || !near || w.run < 2) {
-        // Spring off: back down to the ground at an angle off the wall.
+      pull = gap / Math.max(dt, 0.05);
+      if (t >= plantTime || !near) {
         const c = Math.cos(jumpAngle),
           s = Math.sin(jumpAngle);
         const speed = clamp(Math.max(w.run, w.entry) * 1.05, 4.5, pace * 1.3);
@@ -297,16 +313,13 @@ function wallMotion(p, cut, pace, dt, world) {
         w.vz = (w.tz * c + w.nz * s) * speed;
         // Lift just enough that the hop lands exactly one step later.
         w.vy = ((gravity * stepTime * stepTime) / 2 - p.air) / stepTime;
-        w.phase = 'air';
-        w.phaseAt = cut.age;
         w.jumped = w.face;
         cut.target = Math.atan2(w.vx, -w.vz);
+        next('air');
       }
     }
     if (w.phase !== 'air') {
       cut.target = Math.atan2(w.tx, -w.tz);
-      const gap = Math.hypot(p.x - w.face.x, p.z - w.face.z) - standOff;
-      const pull = gap / Math.max(dt, 0.06);
       p.vx = w.tx * w.run - w.nx * pull;
       p.vz = w.tz * w.run - w.nz * pull;
       p.driving = true;
@@ -318,11 +331,11 @@ function wallMotion(p, cut, pace, dt, world) {
   p.vz = w.vz;
   p.air += w.vy * dt;
   w.vy -= gravity * dt;
-  p.roll = w.side * wallTilt * (1 - ease(Math.min(1, (cut.age - w.phaseAt) / 0.22)));
+  p.roll = w.side * wallTilt * (1 - ease(Math.min(1, (cut.age - w.phaseAt) / 0.16)));
   p.driving = true;
   if (p.air <= 0) {
     p.air = p.roll = 0;
-    w.phase = 'landed';
+    next('landed');
     cut.launchedAt = cut.age;
     cut.launchFrac = Math.hypot(w.vx, w.vz) / pace;
   }

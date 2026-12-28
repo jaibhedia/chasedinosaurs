@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { modelScale } from './match.js';
 import { swipeTime, recovery, tailTime } from './duel.js';
+import { crouchTime, leapTime, plantTime, stepTime } from './turn.js';
 import { items } from '../server/src/plains';
 
 // The two sculpts share a running bind pose: right foot planted and left
@@ -211,16 +212,61 @@ export function rig(model, mort, ground, stamp) {
     const drift = cut && !cut.wall ? cut.side : 0;
     const brace = drift ? player.slide * amount : 0;
     const scramble = Math.max(player.spin, drift ? player.skid * 0.35 : 0) * amount;
-    // Wall jump: on the face the body is tilted (by the caller) and the legs
-    // run along it with the feet at the local ground plane; in the air they
-    // tuck under while the forearms reach for the landing.
+    // Wall jump choreography. The caller lifts and tilts the whole model;
+    // here both legs leave the stride and follow one scripted path: sink onto
+    // the hind legs, spring with the legs trailing then swinging to the wall,
+    // plant both feet and compress, push off trailing, gather for the landing.
     const lifted = player.air > 0.02;
-    const onWall = cut?.wall && (cut.wall.phase === 'mount' || cut.wall.phase === 'run') ? 1 : 0;
-    const hop = cut?.wall?.phase === 'air' ? 1 : 0;
+    const wj = cut?.wall;
+    const k = wj ? cut.age - wj.phaseAt : 0;
+    /** @type {{bob:number,pitch:number,arms:number,tail:number,z?:number,lift?:number,rise?:number}|null} */
+    let jump = null;
+    if (wj?.phase === 'crouch') {
+      const c = smooth(k, 0, crouchTime);
+      jump = { bob: -0.36 * c, pitch: -0.12 * c, arms: -0.55 * c, tail: 0.4 * c, z: 0.12, lift: 0, rise: 0 };
+    } else if (wj?.phase === 'leap') {
+      const u = Math.min(1, k / leapTime);
+      jump = {
+        bob: -0.36 + 0.5 * smooth(u, 0, 0.35),
+        pitch: 0.24 * (1 - u),
+        arms: 0.85 * smooth(u, 0, 0.5),
+        tail: 0.4 * (1 - u),
+        z: 0.55 - 0.75 * smooth(u, 0.2, 1),
+        lift: 0.45 * Math.sin(Math.PI * u),
+        rise: 0.05,
+      };
+    } else if (wj?.phase === 'plant') {
+      const u = Math.min(1, k / plantTime);
+      jump = {
+        bob: -0.22 + 0.32 * smooth(u, 0.4, 1),
+        pitch: 0,
+        arms: 0.35,
+        tail: 0.15,
+        z: 0.05,
+        lift: 0,
+        rise: 0,
+      };
+    } else if (wj?.phase === 'air') {
+      const u = Math.min(1, k / stepTime);
+      jump = {
+        bob: 0.1,
+        pitch: 0.16 - 0.32 * u,
+        arms: 0.75 - 0.9 * u,
+        tail: -0.2 + 0.35 * u,
+        z: 0.5 - 0.85 * smooth(u, 0.15, 1),
+        lift: 0.5 - 0.3 * u,
+        rise: 0.12,
+      };
+    } else if (wj?.phase === 'landed' && k < 0.16) {
+      // Absorb the landing, then straight back into the run.
+      jump = { bob: -0.24 * (1 - k / 0.16), pitch: -0.06 * (1 - k / 0.16), arms: 0, tail: 0 };
+    }
+    const scripted = jump?.z !== undefined;
+    const sway = scripted ? 0 : 1;
     // At speed the alternating run becomes a bound, like a cheetah's hind
     // legs: both feet strike almost together, then the body leaps. Mort keeps
     // a wider stagger, closer to a heavy half-bound.
-    const bound = smooth(drive, 0.3, 0.85) * (1 - scramble) * (1 - brace) * (1 - onWall) * (1 - hop);
+    const bound = smooth(drive, 0.3, 0.85) * (1 - scramble) * (1 - brace) * sway;
     const stagger = 0.5 - (0.5 - (mort ? 0.11 : 0.055)) * bound;
     const stance = Math.min(
       (mort ? 0.48 : 0.42) - 0.21 * bound,
@@ -248,12 +294,15 @@ export function rig(model, mort, ground, stamp) {
     // Mort sinks into a heavy plant and rocks shoulder to shoulder. Doux
     // folds the heels higher, lowers the head and tucks the arms at speed.
     const bob =
-      (mort ? -0.115 * jogBeat - 0.029 * Math.cos(step * 4) : -0.086 * jogBeat) * amount * (1 - bound) +
+      (mort ? -0.115 * jogBeat - 0.029 * Math.cos(step * 4) : -0.086 * jogBeat) *
+        amount *
+        (1 - bound) *
+        sway +
       bound * (vault > 0 ? (mort ? 0.24 : 0.32) * vault : (mort ? 0.1 : 0.08) * vault) -
       0.04 * drive -
       0.14 * brace -
       0.1 * scramble +
-      0.1 * hop -
+      (jump?.bob ?? 0) -
       0.085 * dive -
       0.075 * Math.abs(launch) +
       0.018 * Math.sin(time * (mort ? 2.2 : 3)) * (1 - amount);
@@ -275,17 +324,19 @@ export function rig(model, mort, ground, stamp) {
       weight * (mort ? 0.091 : 0.057) +
       player.stumble * 1.05 * (c * player.pushX + s * player.pushZ);
     const twist =
-      Math.sin(step - 0.32) * amount * (mort ? 0.042 : 0.065) * (1 - bound) - bank * 0.024 + 0.21 * lash;
+      Math.sin(step - 0.32) * amount * (mort ? 0.042 : 0.065) * (1 - bound) * sway -
+      bank * 0.024 +
+      0.21 * lash;
     // Nose lifts as the legs drive back, then dips as the spine curls.
     const pitch =
       slope * 0.63 +
       (mort ? -0.065 : -0.128) * drive +
-      (mort ? 0.038 : 0.021) * jogBeat * amount * (1 - bound) +
+      (mort ? 0.038 : 0.021) * jogBeat * amount * (1 - bound) * sway +
       (mort ? 0.1 : 0.15) * extend -
       (mort ? 0.14 : 0.2) * gather +
       0.3 * brace -
       0.16 * scramble +
-      0.12 * hop -
+      (jump?.pitch ?? 0) -
       0.115 * launch -
       0.13 * dive -
       0.07 * strike;
@@ -298,8 +349,9 @@ export function rig(model, mort, ground, stamp) {
     for (let i = 0; i < 2; i++) {
       const base = 1 + 4 * i,
         phase = (t + i * stagger) % 1;
-      // A braced foot stays on the ice whatever the cycle was doing.
-      const swing = Math.max(0, (phase - stance) / (1 - stance)) * (1 - brace);
+      // A braced foot stays on the ice whatever the cycle was doing; in a
+      // wall jump both feet share the scripted lift.
+      const swing = scripted ? jump.lift : Math.max(0, (phase - stance) / (1 - stance)) * (1 - brace);
       const reach = (stride * stance) / 2;
       const sweep = swing
         ? reach * Math.cos(Math.PI * swing) +
@@ -307,16 +359,16 @@ export function rig(model, mort, ground, stamp) {
         : stride * phase - reach;
       const side = i ? -0.326 : 0.348;
       const outside = side * player.bank < 0;
-      let z =
-          0.105 +
-          amount * sweep * (1 - 0.46 * scramble) * (1 - brace) * (1 - 0.7 * hop) +
-          (outside ? 0.32 : -0.12) * scramble -
-          0.15 * hop,
+      let z = scripted
+          ? jump.z
+          : 0.105 +
+            amount * sweep * (1 - 0.46 * scramble) * (1 - brace) +
+            (outside ? 0.32 : -0.12) * scramble,
         // Braced feet splay out toward the slide.
         lateral = scramble * (side * 0.58 - player.bank * 0.23) + brace * (side * 0.22 - drift * 0.42);
       // Pin the ball of the foot in the world through stance. Release it
       // early on a hard pivot rather than stretching the leg across the body.
-      if (swing || !running || player.speed < 0.3 || scramble > 0.15 || brace > 0.1 || lifted)
+      if (swing || !running || player.speed < 0.3 || scramble > 0.15 || brace > 0.1 || lifted || scripted)
         anchors[i] = null;
       else if (!anchors[i]) {
         const x = player.x + modelScale * (c * side - s * (z - 0.17));
@@ -334,12 +386,12 @@ export function rig(model, mort, ground, stamp) {
         } else anchors[i] = null;
       }
       // Off the ground the terrain no longer applies: on the wall the feet
-      // run at the body's own ground plane; in the air they tuck up.
+      // sit at the body's own ground plane; in the air they tuck up.
       const rise = lifted
-        ? 0.34 * hop
+        ? (jump?.rise ?? 0)
         : (sample((side + lateral) * modelScale, (z - 0.17) * modelScale) - g.position.y) / modelScale;
       const rest = binds[i],
-        to = legPose(swing, amount * (1 - 0.25 * scramble), bob, z, rise, mort, drive);
+        to = legPose(swing, scripted ? 1 : amount * (1 - 0.25 * scramble), bob, z, rise, mort, drive);
       soles[i].position.set(side + lateral, rise + 0.02, z - 0.17);
       soles[i].material.opacity = lifted ? 0 : 0.92 * (1 - amount * Math.sin(swing * Math.PI));
       soles[i].rotation.copy(shade.rotation);
@@ -357,13 +409,13 @@ export function rig(model, mort, ground, stamp) {
       );
       // Both forearms reach together on the push and snap back on the gather.
       const arm = bones[9 + i].matrix.makeRotationX(
-        -(mort ? 0.2 : 0.36) * amount * Math.cos(phase * tau - 0.3) * (1 - bound) +
+        -(mort ? 0.2 : 0.36) * amount * Math.cos(phase * tau - 0.3) * (1 - bound) * sway +
           (mort ? 0.5 : 0.78) * bound * leap +
           (outside ? 0.65 : -0.3) * scramble +
           // Flail on the brace, windmill through the wheel-spin, reach for a landing.
           0.85 * brace +
           0.7 * scramble * Math.sin(phase * tau * 2) +
-          0.6 * hop -
+          (jump?.arms ?? 0) -
           drive * (mort ? 0.16 : 0.48) * (1 - 0.55 * bound) +
           strike * 1.55 -
           0.45 * dive,
@@ -382,12 +434,15 @@ export function rig(model, mort, ground, stamp) {
           player.bank * (0.32 + scramble * 0.43) -
           drift * 0.55 * brace +
           lash * 1.19) *
+          sway *
           j) /
         3;
       const tail = bones[10 + j].matrix.makeRotationFromEuler(
         // The tail whips opposite the spine as a counterweight, lagging by segment.
+        // A negative pitch lifts the tail, as the counterweight in a wall jump.
         new T.Euler(
           0.46 * slope -
+            ((jump?.tail ?? 0) * j) / 3 -
             0.077 * drive * Math.sin(tau * t - 0.48 * j) * (1 - bound) -
             (mort ? 0.09 : 0.13) * bound * Math.sin(u * tau - 0.55 * j),
           bend,
