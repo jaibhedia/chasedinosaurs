@@ -122,7 +122,8 @@ export function steerRunner(p, command, world, dt) {
   }
   const age = cut?.age ?? Infinity;
   const launched = cut ? cut.launchedAt >= 0 : false;
-  let sliding = false;
+  let sliding = false,
+    chasing = false;
   if (cut?.kick) {
     const swing = ease(ramp(age + dt, 0, cut.kick.plant + 0.18));
     p.viewTurn = wrap(cut.start + wrap(cut.target - cut.start) * swing - yaw);
@@ -148,8 +149,17 @@ export function steerRunner(p, command, world, dt) {
     }
     const slip = wrap(cut.target - cut.travel);
     if (Math.abs(slip) > 0.05) cut.side = Math.sign(slip);
-    // The camera chases the body round, a beat behind.
-    if (!launched || age - cut.launchedAt < 0.3) p.viewTurn = clamp(wrap(cut.target - yaw), -5 * dt, 5 * dt);
+    // The camera eases round after the body, a beat behind, never snapping,
+    // and finishes catching up before normal steering takes the view back.
+    const behind = wrap(cut.target - yaw);
+    chasing = !launched || (age - cut.launchedAt < 0.8 && Math.abs(behind) > 0.01);
+    if (chasing) p.viewTurn = behind * (1 - Math.exp(-dt * 6));
+    // Hand the lean back to the stick on release so the view doesn't carry
+    // on turning past the new heading.
+    if (launched && !cut.settled) {
+      cut.settled = true;
+      p.bank = steer;
+    }
     // A quick plant, then the legs scramble flat out the whole slide.
     p.slide = launched ? 0 : 1 - ramp(age, 0, 0.12);
     p.spin = launched ? 1 - ease(ramp(age, cut.launchedAt, cut.launchedAt + 0.3)) : ramp(age, 0.04, 0.14);
@@ -158,18 +168,18 @@ export function steerRunner(p, command, world, dt) {
       p.cutPace =
         cut.launchFrac + (1 - cut.launchFrac) * ease(ramp(age, cut.launchedAt, cut.launchedAt + recoverTime));
     sliding = !launched;
-    p.course = cut.target;
+    if (chasing) p.course = cut.target;
   }
   const intent = blocked ? 0 : sliding ? cut.side : steer;
   p.bank += (intent - p.bank) * (1 - Math.exp(-dt * (intent === 0 ? 16 : 7)));
   // Lead with a lean. A held key traces an arc; releasing it settles on the
   // new heading instead of snapping back to an axis.
   const rate = 2.38;
-  const steady = !cut || (launched && age - cut.launchedAt >= 0.3);
+  const steady = !cut || (cut.kick ? launched && age - cut.launchedAt >= 0.3 : !chasing);
   if (steady) p.viewTurn = rate * p.bank * dt;
   if (sliding) return { ...command, x: 0, z: 0 };
   const heading = yaw + p.viewTurn;
-  if (cut && launched && age - cut.launchedAt < 0.3) p.course = cut.target;
+  if (cut && (cut.kick ? launched && age - cut.launchedAt < 0.3 : chasing)) p.course = cut.target;
   else if (p.course === null || p.speed < 0.35 || !forward) p.course = heading;
   else p.course += clamp(wrap(heading - p.course), -rate * dt, rate * dt);
   return { ...command, x: Math.sin(p.course) * forward, z: -Math.cos(p.course) * forward };

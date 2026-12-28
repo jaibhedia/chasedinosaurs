@@ -174,7 +174,8 @@ async function start() {
     last = 0;
   const lead = new T.Vector2();
   let cameraGround = world.ground(game.players[0]),
-    grade = 0;
+    grade = 0,
+    settle = 1;
   const crossing = $('crossing');
   const tension = pressure(coarse);
   let frames = 0,
@@ -243,13 +244,11 @@ async function start() {
       c = Math.cos(input.yaw),
       height = world.ground(p);
     const portrait = camera.aspect < 1.16;
-    // Punch the lens on a launch: hard off a wall, softer out of a drift.
-    const cut = p.cut;
-    const sprung = cut && cut.launchedAt >= 0 ? cut.age - cut.launchedAt : -1;
-    const punch = sprung >= 0 && sprung < 0.5 ? (1 - sprung / 0.5) * (cut.kick ? 11 : 5) : 0;
+    // Hold the view steady through drifts and wall kicks: no footfall bob,
+    // lean roll or lens change, easing back in once the runner settles.
+    settle += ((p.cut || p.skid ? 0 : 1) - settle) * (1 - Math.exp(-dt * (p.cut ? 12 : 3)));
     const fov =
-      (input.first ? 76 : portrait ? 74 : 56) +
-      (reduced.matches ? 0 : (p.dashLeft ? 8 : p.power ? 4 : 0) + punch);
+      (input.first ? 76 : portrait ? 74 : 56) + (reduced.matches ? 0 : p.dashLeft ? 8 : p.power ? 4 : 0);
     camera.fov += dt ? (fov - camera.fov) * (1 - Math.exp(-dt * 9)) : fov - camera.fov;
     camera.updateProjectionMatrix();
     const fp = input.first;
@@ -260,7 +259,7 @@ async function start() {
     cameraGround += (height - cameraGround) * (1 - Math.exp(-dt * 18));
     if (fp) {
       // One dip per plant; lateral motion alternates with the leading foot.
-      const strength = reduced.matches ? 0 : gait.amount * (1 + 0.65 * gait.drive);
+      const strength = reduced.matches ? 0 : gait.amount * (1 + 0.65 * gait.drive) * settle;
       // Alternating steps sway; a bound only rises and lands.
       const sway = strength * Math.sin(p.phase * Math.PI * 2) * (1 - gait.bound);
       const impact = strength * gait.beat * (1 + 0.6 * gait.bound);
@@ -274,11 +273,12 @@ async function start() {
     } else {
       // Let the player feel the plant and shoulder shift without steering
       // the view or moving the actual contact outline off the input line.
-      const blend = 1 - Math.exp(-dt * 9);
+      // A kick or drift flips the velocity; ease the look-ahead across slowly.
+      const blend = 1 - Math.exp(-dt * (settle < 1 ? 2.5 : 9));
       lead.x += (p.vx * 0.043 - lead.x) * blend;
       lead.y += (p.vz * 0.043 - lead.y) * blend;
-      const weight = reduced.matches ? 0 : gait.weight;
-      const dip = reduced.matches ? 0 : gait.amount * gait.beat * 0.038 + gait.launch * 0.085;
+      const weight = reduced.matches ? 0 : gait.weight * settle;
+      const dip = reduced.matches ? 0 : (gait.amount * gait.beat * 0.038 + gait.launch * 0.085) * settle;
       roll = weight * 0.005;
       const distance = portrait ? 7.65 : 6.85;
       const elevation = pitch + 0.16;
@@ -291,12 +291,7 @@ async function start() {
     }
     if (!reduced.matches) {
       if (p.knock) pitch += Math.sin(time * 72) * p.knock * 0.12;
-      if (cut?.kick && sprung >= 0 && sprung < 0.28) {
-        const jolt = 1 - sprung / 0.28;
-        pitch += Math.sin(time * 83) * 0.035 * jolt;
-        roll += Math.sin(time * 61) * 0.045 * jolt;
-      }
-      roll -= p.bank * (fp ? 0.02 : 0.032) * (1 + p.skid);
+      roll -= p.bank * (fp ? 0.02 : 0.032) * settle;
     }
     camera.rotation.set(-pitch, -input.yaw, roll, 'YXZ');
     updateField(game, camera, reduced.matches, fp);
