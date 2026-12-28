@@ -3,7 +3,7 @@ import { glow } from './effects.js';
 import { gates, local } from './terrain.js';
 import { blastReach, entryTime, exitTime } from './powers.js';
 import { eruptionMs, warningMs } from '../src/scene/icequake';
-import { recovery, swipeTime, tailTime } from './duel.js';
+import { recovery, swipeTime, tailTime, tailWhip } from './duel.js';
 import { items } from '../server/src/plains';
 
 const colors = {
@@ -219,6 +219,32 @@ function actionFx(stage, world, index) {
   );
   dust.frustumCulled = false;
   stage.add(dust);
+  // A hit lands: a ring bursts out round the victim and ice chips fly off
+  // in the direction it was thrown. Coloured by whoever landed the blow.
+  const hit = mesh(
+    stage,
+    new T.TorusGeometry(1, 0.05, 6, 40),
+    new T.MeshBasicMaterial({ color: index ? 0xc6ffff : 0xffb070, transparent: true, depthWrite: false }),
+  );
+  hit.rotation.x = Math.PI / 2;
+  const flash = glow(stage, 0, 0, 0, 1, index ? 0xe0ffff : 0xffd2a0, 0.9);
+  const chipGeo = new T.BufferGeometry();
+  const chips = new T.BufferAttribute(new Float32Array(18 * 3), 3);
+  const chipV = new Float32Array(18 * 3);
+  chipGeo.setAttribute('position', chips);
+  const chip = new T.Points(
+    chipGeo,
+    new T.PointsMaterial({
+      color: index ? 0xdfffff : 0xffd9a8,
+      size: 0.09,
+      transparent: true,
+      depthWrite: false,
+    }),
+  );
+  chip.frustumCulled = false;
+  stage.add(chip);
+  let lastReel = 0,
+    hitAt = -1;
   return (game, p, y, time, reduced, first) => {
     const fp = first && !index;
     const { duel } = game;
@@ -245,23 +271,62 @@ function actionFx(stage, world, index) {
         z = p.z + width * s + back * c;
       return [x, world.ground({ x, z }) + 0.57 + 0.41 * Math.sin(phase), z, dash ? 0.18 : 0.094];
     });
+    // A new reel starts the burst.
+    if (p.reel > lastReel + 0.05) {
+      hitAt = time;
+      for (let i = 0; i < 18; i++) {
+        const a = (i / 18) * Math.PI * 2;
+        const out = 1.2 + (i % 3) * 0.7;
+        chips.setXYZ(i, p.x, y + 0.6, p.z);
+        chipV[3 * i] = p.reelX * 2.6 + Math.cos(a) * out;
+        chipV[3 * i + 1] = 1.4 + (i % 4) * 0.55;
+        chipV[3 * i + 2] = p.reelZ * 2.6 + Math.sin(a) * out;
+      }
+    }
+    lastReel = p.reel;
+    const since = time - hitAt;
+    const bursting = hitAt >= 0 && since < 0.55 && !reduced;
+    hit.visible = flash.visible = chip.visible = bursting;
+    if (bursting) {
+      const k = since / 0.55;
+      hit.position.set(p.x, y + 0.45, p.z);
+      hit.scale.setScalar(0.35 + 1.5 * Math.sqrt(k));
+      hit.material.opacity = 0.9 * (1 - k);
+      flash.position.set(p.x, y + 0.7, p.z);
+      flash.scale.setScalar(0.8 + 1.4 * k);
+      flash.material.opacity = 0.85 * (1 - k) ** 2;
+      for (let i = 0; i < 18; i++) {
+        chipV[3 * i + 1] -= 9 * (1 / 60);
+        chips.setXYZ(
+          i,
+          chips.getX(i) + chipV[3 * i] / 60,
+          Math.max(y + 0.02, chips.getY(i) + chipV[3 * i + 1] / 60),
+          chips.getZ(i) + chipV[3 * i + 2] / 60,
+        );
+      }
+      chips.needsUpdate = true;
+      chip.material.opacity = 1 - k;
+    }
     const swiping = duel && duel.from !== index;
     const u = swiping ? duel.age / (swipeTime + recovery) : 0;
-    const v = p.tail / tailTime;
+    // The swept trail follows the tail tip over its last tenth of a second,
+    // brightest through the strike.
+    const v = 1 - p.tail / tailTime;
     const target = game.players[1 - index];
+    const strike = p.tail ? Math.sin(Math.PI * Math.min(1, Math.max(0, (v - 0.18) / 0.5))) : 0;
     slash(
       index ? 0xffaa63 : 0xc6ffff,
-      reduced || first ? 0 : 0.89 * Math.sin(Math.PI * (p.tail ? v : u)),
+      reduced || first ? 0 : p.tail ? 0.95 * strike : 0.89 * Math.sin(Math.PI * u),
       (j, t) => {
         if (p.tail) {
-          const a = (0.9 - 1.8 * v + t * 0.98) * p.side,
-            r = 1.28 + j * 0.135;
-          return [
-            p.x + r * Math.sin(a - p.angle),
-            y + 0.51 + j * 0.085,
-            p.z + r * Math.cos(a - p.angle),
-            0.07,
-          ];
+          const swing = p.side * tailWhip(v - 0.12 * (1 - t));
+          const r = 1.05 + j * 0.2;
+          // Behind the body, swung toward the body's right by `swing`.
+          const bx = -s,
+            bz = c;
+          const x = p.x + r * (bx * Math.cos(swing) + c * Math.sin(swing));
+          const z = p.z + r * (bz * Math.cos(swing) + s * Math.sin(swing));
+          return [x, y + 0.32 + j * 0.07, z, 0.16 * t];
         }
         const a = Math.sin(Math.PI * u) * (0.41 + 0.59 * t);
         const x = p.x + (target.x - p.x) * a,

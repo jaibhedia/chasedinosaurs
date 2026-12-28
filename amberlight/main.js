@@ -112,7 +112,7 @@ function hud(game, input, world) {
           ? (e.name === 'Meteor shower' ? 'Icequake' : e.name) +
             (e.age < 0 ? ` in ${Math.ceil(-e.age / 1000)}s` : '')
           : '';
-  const feedback = d.tail ? 'Tail swipe!' : d.stumble ? 'Off balance' : notice;
+  const feedback = d.tail ? 'Tail swipe!' : d.reel > 0.2 ? 'Off balance' : notice;
   $('event').hidden = !feedback || !!duel || !!ready;
   $('event').textContent = feedback;
   $('objective').textContent =
@@ -301,7 +301,13 @@ async function start() {
       );
     }
     if (!reduced.matches) {
-      if (p.knock) pitch += Math.sin(time * 72) * p.knock * 0.12;
+      // A hit lurches the view with the body instead of shaking it.
+      if (p.reel > 0) {
+        const u = 1 - p.reel / p.reelTime;
+        const thrown = T.MathUtils.smoothstep(u, 0, 0.12) * (1 - T.MathUtils.smoothstep(u, 0.3, 0.95));
+        roll -= (c * p.reelX + s * p.reelZ) * 0.07 * thrown;
+        pitch -= (s * p.reelX - c * p.reelZ) * 0.05 * thrown;
+      }
       roll -= p.bank * (fp ? 0.02 : 0.032) * settle;
     }
     camera.rotation.set(-pitch, -input.yaw, roll, 'YXZ');

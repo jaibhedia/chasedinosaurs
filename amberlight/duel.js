@@ -3,7 +3,9 @@ import { pixelsPerUnit } from './terrain.js';
 
 export const swipeTime = 0.32,
   recovery = 0.38,
-  tailTime = 0.4;
+  tailTime = 0.4,
+  // When the whip passes through the space behind the runner.
+  strikeAt = 0.13;
 const reach = 2.65;
 const magnet = (p) => (p.active === 'magnet' ? MAGNET_REACH / pixelsPerUnit : 0);
 // Nobody grabs, or is grabbed, while up on a wall or in the air.
@@ -22,7 +24,24 @@ export function contest(seed) {
   };
 }
 export function defense() {
-  return { tail: 0, tailCooldown: 0, guard: 0, guardCooldown: 0, stumble: 0, pushX: 0, pushZ: 0, side: 1 };
+  return {
+    tail: 0,
+    tailCooldown: 0,
+    tailPending: false,
+    guard: 0,
+    guardCooldown: 0,
+    stumble: 0,
+    pushX: 0,
+    pushZ: 0,
+    side: 1,
+    // A reel is the visible stagger after a hit: thrown off balance in a
+    // direction, then catching it over reelTime seconds.
+    reel: 0,
+    reelTime: 1,
+    reelX: 0,
+    reelZ: 0,
+    reelPush: 0,
+  };
 }
 export function canSave(game) {
   const holder = game.players[game.owner];
@@ -48,10 +67,34 @@ function shove(holder, chaser, tail) {
   const side = (chaser.x - holder.x) * c + (chaser.z - holder.z) * s < 0 ? -1 : 1;
   holder.side = side;
   if (chaser.active === 'shell') return;
-  chaser.stumble = tail ? 0.31 : 0.24;
+  // A short loss of control (no grab, no dash), inside a longer stagger
+  // that bends the runner off its line without stopping it.
+  chaser.stumble = tail ? 0.22 : 0.16;
   chaser.pushX = c * side;
   chaser.pushZ = s * side;
+  reel(chaser, c * side, s * side, tail ? 0.62 : 0.48, tail ? 3.4 : 2.6);
   chaser.dashLeft = 0;
+}
+// Tail angle across the swipe, v from 0 to 1: cock away, whip through toward
+// the pursuer, overshoot and settle. Positive swings toward the pursuer.
+export function tailWhip(v) {
+  const step = (a, b, x) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  return (
+    -0.85 * step(0, 0.22, v) * (1 - step(0.22, 0.36, v)) + 1.75 * step(0.22, 0.48, v) * (1 - step(0.55, 1, v))
+  );
+}
+export function reel(p, x, z, time, push) {
+  p.reel = p.reelTime = time;
+  p.reelX = x;
+  p.reelZ = z;
+  p.reelPush = push;
+  // The blow itself: an instant sideways shove on top of the momentum, which
+  // the stagger then carries and bleeds off.
+  p.vx += x * push * 0.8;
+  p.vz += z * push * 0.8;
 }
 
 // A press starts a visible reach, not an immediate transfer. Both competitors
@@ -59,7 +102,7 @@ function shove(holder, chaser, tail) {
 export function challenge(game, world, input, dt) {
   const { players, owner } = game;
   for (const p of players)
-    for (const key of ['tail', 'tailCooldown', 'guard', 'guardCooldown', 'stumble'])
+    for (const key of ['tail', 'tailCooldown', 'guard', 'guardCooldown', 'stumble', 'reel'])
       p[key] = Math.max(0, p[key] - dt);
   if (owner < 0) {
     let best = Infinity;
@@ -100,9 +143,17 @@ export function challenge(game, world, input, dt) {
   if (game.rear && (owner === 0 ? input.tail : game.closeTime > 0.19 && game.defenses % 3 === 1)) {
     holder.tail = tailTime;
     holder.tailCooldown = 4.5;
+    holder.tailPending = true;
     game.rear = false;
-    shove(holder, chaser, true);
-    game.canGrab = game.canGrab && ready(chaser);
+  }
+  // The blow lands as the tail sweeps through, not on the press. A pursuer
+  // that has already dropped out of reach by then is missed.
+  if (holder.tailPending && holder.tail <= tailTime - strikeAt) {
+    holder.tailPending = false;
+    if (visible && d < 3.4) {
+      shove(holder, chaser, true);
+      game.canGrab = game.canGrab && ready(chaser);
+    }
   }
   if (game.canGrab && (owner === 1 ? input.grab : game.closeTime >= 0.22)) {
     const side = x * Math.cos(holder.angle) + z * Math.sin(holder.angle) < 0 ? -1 : 1;

@@ -12,6 +12,7 @@ import {
 import { caughtInIce, freezeMs, planIcequake } from '../src/scene/icequake';
 import { edge, gates, local, pixels, pixelsPerUnit, portals, survey } from './terrain.js';
 import { contact } from './contact.js';
+import { reel } from './duel.js';
 
 export const blastReach = 260 / pixelsPerUnit;
 export const entryTime = 0.18,
@@ -129,6 +130,8 @@ export function usePowers(round, world, commands, dt) {
     if (d.active !== 'shell') {
       d.slow = 1.2;
       d.knock = 0.32;
+      // Thrown backwards: the knock carries the body, the reel shows it.
+      reel(d, dx / range, dz / range, 0.7, 0);
       d.force = (1100 / pixelsPerUnit) * (1 - (0.45 * range) / blastReach);
       d.knockX = dx / range;
       d.knockZ = dz / range;

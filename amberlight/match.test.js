@@ -4,6 +4,7 @@ import { arena, duration, newRound, pixelsPerUnit, radius, tick } from './match.
 import { terrain, bridges, gates, local, pixels } from './terrain.js';
 import { pickupLanes, ONLINE_SIZE } from '../server/src/plains';
 import { contact } from './contact.js';
+import { reel } from './duel.js';
 
 const dt = 1 / 90;
 const idle = { x: 0, z: 0 };
@@ -415,7 +416,7 @@ test('a wall prevents a grab and breaking range mid-swipe makes it miss', () => 
   assert.equal(game.owner, 0);
 });
 
-test('the tail is soft; only a close rear target triggers a swipe, with brief stagger and cooldown', () => {
+test('the tail is soft; only a close rear target triggers a swipe, which lands on the strike and staggers', () => {
   const world = arena(ice);
   for (const [x, z] of [
     [0, -2],
@@ -433,12 +434,36 @@ test('the tail is soft; only a close rear target triggers a swipe, with brief st
       continue;
     }
     assert.equal(d.tailCooldown, 4.5);
-    assert.ok(m.stumble > 0);
+    // The press starts the whip; the blow lands as the tail sweeps through.
+    assert.equal(m.reel, 0);
+    for (let i = 0; i < 12; i++) tick(game, world, idle, dt);
+    assert.ok(m.stumble > 0 && m.reel > 0.5);
     for (let i = 0; i < 30; i++) tick(game, world, { ...idle, tail: true }, dt);
     assert.equal(m.stumble, 0);
-    assert.ok(m.x > 0.25 && m.x < 1.2);
-    assert.ok(d.tailCooldown > 4 && d.tailCooldown < 4.2);
+    assert.ok(m.x > 0.25 && m.x < 1.6);
+    assert.ok(d.tailCooldown > 3.9 && d.tailCooldown < 4.1);
   }
+});
+
+test('a hit staggers the runner off its line without stopping it, then pace returns', () => {
+  const game = newRound(12),
+    world = arena({ ...ice, icy: () => false }),
+    control = { yaw: 0 };
+  game.think = 10;
+  const p = game.players[0];
+  Object.assign(p, { x: 0, z: 15, angle: 0 });
+  carve(game, world, 60, control);
+  const top = p.speed,
+    x = p.x;
+  reel(p, 1, 0, 0.62, 3.4);
+  carve(game, world, 18, control);
+  // Thrown to the right while still running on.
+  assert.ok(p.x - x > 0.3);
+  assert.ok(p.speed > top * 0.55);
+  assert.ok(-p.vz > top * 0.4);
+  carve(game, world, 60, control);
+  assert.equal(p.reel, 0);
+  assert.ok(p.speed > top * 0.97);
 });
 
 test('a pivot alongside another runner leaves room to slide without a tail launch', () => {

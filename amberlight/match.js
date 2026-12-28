@@ -13,6 +13,10 @@ export { modelScale } from './contact.js';
 export const duration = 45;
 const speed = (4.2 * 120) / pixelsPerUnit;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const smooth01 = (t) => {
+  const u = clamp(t, 0, 1);
+  return u * u * (3 - 2 * u);
+};
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 export const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -275,8 +279,8 @@ export function tick(round, world, input, dt) {
       p.cutPace *
       (round.owner === i ? 0.86 : 1) *
       (powered ? 1.48 : pepper ? 1.32 : 1) *
-      (p.stumble ? 0.74 : 1) *
-      (p.slow ? 0.3 : 1) *
+      // Pace returns gradually after a blast instead of snapping back.
+      (p.slow ? 1 - 0.6 * smooth01(p.slow / 1.2) : 1) *
       (skating ? 1.3 : 1);
     const length = Math.max(mag, 1);
     const rise =
@@ -289,7 +293,9 @@ export function tick(round, world, input, dt) {
     const response = ice ? (i === 0 ? (reversing ? 19 : 13) : 7) : i === 0 ? 64 : reversing ? 40 : 32;
     const cutting = i === 0 && cutMotion(p, pace, ice, dt, world);
     const traction = p.skid ? response + ((ice ? 5 : 7) - response) * p.skid : response;
-    const grip = cutting ? 0 : 1 - Math.exp(-dt * (p.driving ? traction : ice ? 4 : 40));
+    // A stagger owns the velocity below; normal grip would erase the blow.
+    const staggered = p.reel > 0 && p.reelPush > 0 && !p.knock && !p.freeze;
+    const grip = cutting || staggered ? 0 : 1 - Math.exp(-dt * (p.driving ? traction : ice ? 4 : 40));
     const before = Math.hypot(p.vx, p.vz);
     p.vx += (x * scale - p.vx) * grip;
     p.vz += (z * scale - p.vz) * grip;
@@ -312,11 +318,16 @@ export function tick(round, world, input, dt) {
       p.vx = p.dashX * dash;
       p.vz = p.dashZ * dash;
       p.driving = true;
-    } else if (p.stumble) {
-      const push = 3.6 * Math.min(1, p.stumble * 6);
-      const response = 1 - Math.exp(-dt * 35);
-      p.vx += (x * scale + push * p.pushX - p.vx) * response;
-      p.vz += (z * scale + push * p.pushZ - p.vz) * response;
+    } else if (p.reel > 0 && p.reelPush) {
+      // A stagger: thrown sideways first, then catching the balance. The push
+      // fades, grip and pace come back, and the old momentum is never zeroed.
+      const u = 1 - p.reel / p.reelTime;
+      const shove = p.reelPush * (1 - smooth01(u / 0.55));
+      const footing = 0.62 + 0.38 * smooth01((u - 0.3) / 0.7);
+      const response = 1 - Math.exp(-dt * (5 + 27 * smooth01((u - 0.15) / 0.7)));
+      p.vx += (x * scale * footing + shove * p.reelX - p.vx) * response;
+      p.vz += (z * scale * footing + shove * p.reelZ - p.vz) * response;
+      p.driving = true;
     }
     if (!p.driving && Math.hypot(p.vx, p.vz) < 0.045) p.vx = p.vz = 0;
     p.x += p.vx * dt;
@@ -371,7 +382,9 @@ export function tick(round, world, input, dt) {
     // Coast with shorter catch steps instead of locking both feet in place.
     const jog = (travel / p.stride) * (!p.driving && p.ice ? 0.65 : 1);
     // Braced feet hold still through the slide, then spin in place.
-    p.phase = (p.phase + jog * (1 - p.skid) + dt * 7.5 * p.spin) % 1;
+    // A stagger stumbles through quick, short catch-steps.
+    const fumble = p.reel > 0 ? Math.min(1, (2 * p.reel) / p.reelTime) : 0;
+    p.phase = (p.phase + jog * (1 - p.skid) + dt * (7.5 * p.spin + 3.5 * fumble)) % 1;
   }
   if (round.owner >= 0) round.players[round.owner].score += dt;
 }

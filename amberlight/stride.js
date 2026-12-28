@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { modelScale } from './match.js';
-import { swipeTime, recovery, tailTime } from './duel.js';
+import { swipeTime, recovery, tailTime, tailWhip } from './duel.js';
 import { crouchTime, leapTime, plantTime, stepTime } from './turn.js';
 import { items } from '../server/src/plains';
 
@@ -307,7 +307,22 @@ export function rig(model, mort, ground, stamp) {
       duel && duel.from !== index
         ? smooth(duel.age, 0, swipeTime) * (1 - smooth(duel.age, swipeTime, swipeTime + recovery))
         : 0;
-    const lash = player.side * Math.sin((tau * player.tail) / tailTime) * smooth(player.tail, 0, 0.13);
+    // Tail swipe: cock the tail away, whip it hard across behind toward the
+    // pursuer, overshoot and settle. Each segment lags the one before it.
+    const tailV = player.tail > 0 ? 1 - player.tail / tailTime : 1;
+    const whipAt = tailWhip;
+    const whip = player.tail > 0 ? player.side * whipAt(tailV) : 0;
+    const coil = player.tail > 0 ? smooth(tailV, 0, 0.25) * (1 - smooth(tailV, 0.45, 0.9)) : 0;
+    // Hit: thrown off balance toward reelX/Z, a wobble back over the feet,
+    // then the stride returns. `thrown` peaks fast and fades; `wobble`
+    // swings back the other way as the runner catches itself.
+    const reelU = player.reel > 0 ? 1 - player.reel / player.reelTime : 1;
+    const thrown = player.reel > 0 ? smooth(reelU, 0, 0.12) * (1 - smooth(reelU, 0.3, 0.95)) : 0;
+    const wobble =
+      player.reel > 0 ? Math.sin(reelU * Math.PI * 2.6) * (1 - reelU) * smooth(reelU, 0.1, 0.3) : 0;
+    // The hit direction in body terms: across (+ right) and along (+ forward).
+    const across = c * player.reelX + s * player.reelZ,
+      ahead = s * player.reelX - c * player.reelZ;
     const dive = player.dashLeft ? Math.sin((Math.PI * player.remaining * 1000) / items.dash.ms) : 0;
     // Mort sinks into a heavy plant and rocks shoulder to shoulder. Doux
     // folds the heels higher, lowers the head and tucks the arms at speed.
@@ -321,6 +336,8 @@ export function rig(model, mort, ground, stamp) {
       0.14 * brace -
       0.1 * scramble +
       script.bob -
+      0.1 * coil -
+      0.14 * thrown -
       0.085 * dive -
       0.075 * Math.abs(launch) +
       0.018 * Math.sin(time * (mort ? 2.2 : 3)) * (1 - amount);
@@ -340,11 +357,13 @@ export function rig(model, mort, ground, stamp) {
       // Lean back against the slide.
       drift * 0.46 * brace +
       weight * (mort ? 0.091 : 0.057) +
-      player.stumble * 1.05 * (c * player.pushX + s * player.pushZ);
+      0.14 * whip +
+      across * (0.62 * thrown - 0.2 * wobble);
     const twist =
       Math.sin(step - 0.32) * amount * (mort ? 0.042 : 0.065) * (1 - bound) * sway -
-      bank * 0.024 +
-      0.21 * lash;
+      bank * 0.024 -
+      0.3 * whip +
+      across * 0.28 * thrown;
     // Nose lifts as the legs drive back, then dips as the spine curls.
     const pitch =
       slope * 0.63 +
@@ -355,6 +374,8 @@ export function rig(model, mort, ground, stamp) {
       0.3 * brace -
       0.16 * scramble +
       script.pitch -
+      ahead * 0.38 * thrown -
+      0.1 * thrown -
       0.115 * launch -
       0.13 * dive -
       0.07 * strike;
@@ -381,11 +402,25 @@ export function rig(model, mort, ground, stamp) {
       let z =
           0.105 + amount * sweep * (1 - 0.46 * scramble) * (1 - brace) + (outside ? 0.32 : -0.12) * scramble,
         // Braced feet splay out toward the slide.
-        lateral = scramble * (side * 0.58 - player.bank * 0.23) + brace * (side * 0.22 - drift * 0.42);
+        // Braced feet splay out toward the slide; a hit sends both feet out
+        // toward it to catch the fall, the far one crossing over.
+        lateral =
+          scramble * (side * 0.58 - player.bank * 0.23) +
+          brace * (side * 0.22 - drift * 0.42) +
+          across * thrown * (0.3 + (Math.sign(side) === -Math.sign(across) ? 0.28 : 0));
+      z -= ahead * 0.28 * thrown;
       // Pin the ball of the foot in the world through stance. Release it
       // early on a hard pivot rather than stretching the leg across the body.
       // A planted foot stays planted into the crouch; it lets go at take-off.
-      if (strideSwing || !running || player.speed < 0.3 || scramble > 0.15 || brace > 0.1 || lifted)
+      if (
+        strideSwing ||
+        !running ||
+        player.speed < 0.3 ||
+        scramble > 0.15 ||
+        brace > 0.1 ||
+        lifted ||
+        thrown > 0.15
+      )
         anchors[i] = null;
       else if (!anchors[i]) {
         const x = player.x + modelScale * (c * side - s * (z - 0.17));
@@ -437,6 +472,9 @@ export function rig(model, mort, ground, stamp) {
           // Flail on the brace, windmill through the wheel-spin, reach for a landing.
           0.85 * brace +
           0.7 * scramble * Math.sin(phase * tau * 2) +
+          // Arms thrown out for balance, each a little differently.
+          thrown * (0.9 + 0.45 * Math.sin(time * 19 + i * 2.2)) -
+          0.35 * coil +
           script.arms -
           drive * (mort ? 0.16 : 0.48) * (1 - 0.55 * bound) +
           strike * 1.55 -
@@ -454,17 +492,20 @@ export function rig(model, mort, ground, stamp) {
           Math.sin(time * 1.9) * 0.029 +
           player.turn * 0.041 -
           player.bank * (0.32 + scramble * 0.43) -
-          drift * 0.55 * brace +
-          lash * 1.19) *
+          drift * 0.55 * brace) *
           sway *
           j) /
-        3;
+          3 +
+        // The whip, and the tail swung the other way to counter a stagger.
+        ((player.tail > 0 ? player.side * whipAt(tailV - 0.05 * (j - 1)) : 0) - across * 0.9 * thrown) *
+          (j / 3);
       const tail = bones[10 + j].matrix.makeRotationFromEuler(
         // The tail whips opposite the spine as a counterweight, lagging by segment.
         // A negative pitch lifts the tail, as the counterweight in a wall jump.
         new T.Euler(
           0.46 * slope -
             (script.tail * j) / 3 -
+            ((0.3 * coil + 0.35 * thrown) * j) / 3 -
             0.077 * drive * Math.sin(tau * t - 0.48 * j) * (1 - bound) -
             (mort ? 0.09 : 0.13) * bound * Math.sin(u * tau - 0.55 * j),
           bend,
