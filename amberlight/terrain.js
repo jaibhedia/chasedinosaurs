@@ -4,7 +4,7 @@ import { crossings, fjordCoast, iceDistance, ridgeFirs, spires } from '../src/sc
 
 export const pixelsPerUnit = 104;
 // Stretch the survey, not the runners, trunks, contact radii or movement speeds.
-export const survey = 60;
+export const survey = 48;
 export const spread = pixelsPerUnit / survey;
 const { w, h } = ONLINE_SIZE;
 export const bounds = { x: w / (2 * survey), z: h / (2 * survey) };
@@ -118,6 +118,7 @@ export const arches = [
   ...gates,
   { x: (horns[0].x + horns[1].x) / 2, z: horns[0].z, scale: (horns[1].x - horns[0].x) / 4.84, yaw: 0 },
 ];
+/** @type {{x:number,z:number,r:number,cliff?:boolean,scree?:boolean}[]} */
 export const obstacles = props.flatMap((o) => {
   if (o.kind !== 'hall') return [{ x: o.x, z: o.z, r: (o.width + o.depth) / 4 }];
   const r = o.depth / 2;
@@ -163,6 +164,169 @@ function relief(x, z) {
   const lookout = Math.min(3.4, (7.8 - Math.abs(x - 7)) * 0.64, (6.6 - Math.abs(z - 14)) * 0.8);
   return Math.max(y, pass, lookout);
 }
+// Raised tablelands: snow-capped basalt escarpments that only scree ramps
+// climb. Outlines and ramps are survey pixels from the centre, so they grow
+// with the map. A ramp is [foot, lip, width]: foot on the ground below, lip
+// just inside the edge. Each top is level: the highest ground beneath it
+// plus its rise, or a parent tier's top plus its rise.
+const tableland = (name, rise, parent, outline, ramps) => ({
+  name,
+  rise,
+  parent,
+  top: 0,
+  shape: outline.map(([x, y]) => ({ x: x / survey, z: y / survey })),
+  ramps: ramps.map(([[fx, fy], [lx, ly], wide]) => {
+    const foot = { x: fx / survey, z: fy / survey },
+      lip = { x: lx / survey, z: ly / survey };
+    const len = Math.hypot(lip.x - foot.x, lip.z - foot.z);
+    return { foot, lip, len, ax: (lip.x - foot.x) / len, az: (lip.z - foot.z) / len, width: wide / survey };
+  }),
+});
+export const tablelands = [
+  tableland(
+    'Skarvberg',
+    1.6,
+    null,
+    [
+      [749, -480],
+      [1080, -540],
+      [1260, -389],
+      [1229, -211],
+      [1020, -192],
+      [780, -269],
+    ],
+    [
+      [[571, -372], [773, -372], 156],
+      [[1238, -77], [1171, -235], 149],
+    ],
+  ),
+  tableland(
+    'Jarnhylla',
+    1,
+    null,
+    [
+      [-1728, 696],
+      [-1416, 638],
+      [-1176, 787],
+      [-1224, 1032],
+      [-1464, 1142],
+      [-1704, 1056],
+    ],
+    [
+      [[-1008, 874], [-1214, 883], 144],
+      [[-1512, 490], [-1512, 677], 144],
+    ],
+  ),
+  tableland(
+    'Jarnhylla crown',
+    1.1,
+    'Jarnhylla',
+    [
+      [-1632, 787],
+      [-1464, 749],
+      [-1382, 883],
+      [-1498, 1008],
+      [-1642, 970],
+    ],
+    [[[-1267, 941], [-1421, 922], 115]],
+  ),
+  tableland(
+    'Ravnhylla',
+    1.4,
+    null,
+    [
+      [-576, -1272],
+      [-288, -1190],
+      [-72, -1248],
+      [-48, -1512],
+      [-600, -1512],
+    ],
+    [
+      [[-125, -1085], [-163, -1243], 144],
+      [[-720, -1325], [-547, -1334], 134],
+    ],
+  ),
+];
+// Signed distance to an outline: positive inside.
+export function inside(shape, x, z) {
+  let best = Infinity,
+    odd = false;
+  for (let i = 0, j = shape.length - 1; i < shape.length; j = i++) {
+    const a = shape[j],
+      b = shape[i];
+    if (b.z > z !== a.z > z && x < ((a.x - b.x) * (z - b.z)) / (a.z - b.z) + b.x) odd = !odd;
+    const dx = b.x - a.x,
+      dz = b.z - a.z;
+    const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz), 0, 1);
+    best = Math.min(best, Math.hypot(x - a.x - t * dx, z - a.z - t * dz));
+  }
+  return odd ? best : -best;
+}
+// Where a point sits along a ramp: `along` 0 at the foot, 1 at the lip.
+export function onRamp(r, x, z) {
+  const px = x - r.foot.x,
+    pz = z - r.foot.z;
+  return { along: (px * r.ax + pz * r.az) / r.len, across: px * r.az - pz * r.ax };
+}
+const cliffHalf = 0.22;
+const easeIn = (t) => t * t * (3 - 2 * t);
+// The escarpment is a near-vertical step (hidden by the basalt columns);
+// ramps blend from foot to lip. Ground already above a top stays put.
+for (const t of tablelands) {
+  const parent = tablelands.find((o) => o.name === t.parent);
+  // Stand clear of the highest ground underneath, so every edge is a cliff.
+  let floor = 0;
+  const xs = t.shape.map((p) => p.x),
+    zs = t.shape.map((p) => p.z);
+  for (let x = Math.min(...xs); x <= Math.max(...xs); x += 0.5)
+    for (let z = Math.min(...zs); z <= Math.max(...zs); z += 0.5)
+      if (inside(t.shape, x, z) > 0) floor = Math.max(floor, relief(x, z));
+  t.top = (parent ? parent.top : floor) + t.rise;
+}
+function landform(x, z) {
+  let y = relief(x, z);
+  for (const t of tablelands) {
+    const d = inside(t.shape, x, z);
+    if (d < -6) continue;
+    let k = easeIn(clamp((d + cliffHalf) / (2 * cliffHalf), 0, 1));
+    for (const r of t.ramps) {
+      const { along, across } = onRamp(r, x, z);
+      if (along > -0.05 && along < 1.25 && Math.abs(across) < r.width / 2)
+        k = Math.max(k, easeIn(clamp(along, 0, 1)));
+    }
+    if (t.top > y) y += (t.top - y) * k;
+  }
+  return y;
+}
+
+// The escarpments are solid: a chain of stones along each edge, broken only
+// where a ramp climbs through, with low scree walls up each side of a ramp.
+// They block both ways and serve as wall-jump faces.
+for (const t of tablelands) {
+  for (let i = 0; i < t.shape.length; i++) {
+    const a = t.shape[i],
+      b = t.shape[(i + 1) % t.shape.length];
+    const count = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.45);
+    for (let k = 0; k < count; k++) {
+      const x = a.x + ((b.x - a.x) * k) / count,
+        z = a.z + ((b.z - a.z) * k) / count;
+      if (edge(x, z).distance < 0.2) continue;
+      const gap = t.ramps.some((r) => {
+        const { along, across } = onRamp(r, x, z);
+        return along > -0.4 && along < 1.4 && Math.abs(across) < r.width / 2 + 0.05;
+      });
+      if (!gap) obstacles.push({ x, z, r: 0.3, cliff: true });
+    }
+  }
+  for (const r of t.ramps)
+    for (const side of [-1, 1])
+      for (let along = 0.3; along <= 1.001; along += 0.45 / r.len) {
+        const across = side * (r.width / 2 + 0.3);
+        const x = r.foot.x + r.ax * along * r.len + r.az * across,
+          z = r.foot.z + r.az * along * r.len - r.ax * across;
+        if (edge(x, z).distance > 0.2) obstacles.push({ x, z, r: 0.3, cliff: true, scree: true });
+      }
+}
 // Short level landings keep the stonework and bridge abutments grounded.
 const pads = [
   ...arches.map((g) => ({ ...g, halfX: 3.75 * g.scale, halfZ: 1.8 * g.scale })),
@@ -170,12 +334,12 @@ const pads = [
   ...bridges.map((b) => ({ ...b, halfX: b.width / 2, halfZ: b.depth / 2, yaw: 0 })),
 ].map((p) => ({
   ...p,
-  height: Math.max(relief(p.x, p.z), 'landing' in p ? p.landing : 0),
+  height: Math.max(landform(p.x, p.z), 'landing' in p ? p.landing : 0),
   c: Math.cos(p.yaw),
   s: Math.sin(p.yaw),
 }));
 export function elevation(x, z) {
-  let height = relief(x, z);
+  let height = landform(x, z);
   for (const p of pads) {
     const dx = x - p.x,
       dz = z - p.z;
@@ -199,7 +363,8 @@ export function deckHeight(b, along) {
   // Leave the shore-side planks flat wherever a runner can enter from
   // the side. Only the part above open water rises to the high deck.
   if (b.high) {
-    const ramp = b.width > b.depth ? (along > 0 ? 3.1 : 4) : 2.26;
+    // Proportional to the span, so both ramps meet the crest at any map scale.
+    const ramp = half * (b.width > b.depth ? (along > 0 ? 0.59 : 0.76) : 0.73);
     return base + Math.min(half * 0.29, 0.56 * Math.max(0, ramp - Math.abs(along)));
   }
   const arch = clamp(u * 2.12, -1, 1);

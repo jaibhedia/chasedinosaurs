@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { arena, duration, newRound, pixelsPerUnit, radius, tick } from './match.js';
-import { terrain, bridges, gates, local, pixels } from './terrain.js';
+import { terrain, bridges, gates, local, pixels, spread, tablelands, inside, onRamp } from './terrain.js';
 import { pickupLanes, ONLINE_SIZE } from '../server/src/plains';
 import { contact } from './contact.js';
 import { reel } from './duel.js';
@@ -12,6 +12,8 @@ const ice = { banks: [], trees: [], posts: [], ground: () => 0, icy: () => true 
 const field = terrain();
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const { ground } = field;
+// Positions below were surveyed at 60 px per unit; scale them with the map.
+const k = spread / (pixelsPerUnit / 60);
 
 // Drive Doux like the controls do: camera yaw, throttle and a steering tilt.
 function carve(game, world, ticks, control) {
@@ -119,7 +121,7 @@ function approach(vx, vz, gap = 0.45) {
     control = { yaw: Math.atan2(vx, -vz) };
   game.think = 10;
   const p = game.players[0];
-  const face = field.iceFace({ x: -4, z: -2.9 });
+  const face = field.iceFace({ x: -4 * k, z: -2.9 * k });
   Object.assign(p, { x: face.x + face.nx * gap, z: face.z + face.nz * gap, vx, vz, angle: control.yaw });
   p.speed = Math.hypot(vx, vz);
   p.driving = true;
@@ -257,13 +259,18 @@ test('a direct run wins the pickup, Mort pursues, scores and stops at the buzzer
   const game = newRound(12);
   const world = arena(field);
   const forward = { x: Math.sin(0.37), z: -Math.cos(0.37) };
-  for (let i = 0; i < 150; i++) tick(game, world, forward, dt);
+  let reached = 0;
+  for (let i = 0; i < 400 && game.owner < 0; i++) {
+    tick(game, world, forward, dt);
+    reached = duration - game.time;
+  }
   assert.equal(game.owner, 0);
+  assert.ok(reached < 2.6);
   for (let i = 0; i < duration * 90; i++) tick(game, world, idle, dt);
   assert.equal(game.time, 0);
   const [doux, mort] = game.players;
   assert.ok(doux.score > 1 && mort.score > 1);
-  assert.ok(Math.abs(doux.score + mort.score - (duration - 1.51)) < 0.1);
+  assert.ok(Math.abs(doux.score + mort.score - (duration - reached)) < 0.1);
   const finished = structuredClone(game);
   tick(game, world, forward, dt);
   assert.deepEqual(structuredClone(game), finished);
@@ -297,7 +304,7 @@ test('releasing movement carries a runner farther on ice than on snow', () => {
     return player.x - start;
   }
   assert.ok(glide(0) > 0.9);
-  assert.ok(glide(12) < 0.13);
+  assert.ok(glide(12 * k) < 0.13);
 });
 
 test('snow defaults to a gallop, reverses quickly and stops within a foot length', () => {
@@ -331,14 +338,14 @@ test('Mort can grab a galloping carrier pinned between the north bank and bounda
     ground,
     icy: field.icy,
     banks: [
-      { x: 13, z: -13, r: 5.123 },
-      { x: 3.9, z: -19, r: 4.251 },
+      { x: 13 * k, z: -13 * k, r: 5.123 * k },
+      { x: 3.9 * k, z: -19 * k, r: 4.251 * k },
     ],
   });
   const forward = { x: Math.sin(0.37), z: -Math.cos(0.37) };
-  for (let i = 0; i < 200; i++) tick(game, world, forward, 1 / 120);
+  for (let i = 0; i < 400 && game.owner < 0; i++) tick(game, world, forward, 1 / 120);
   assert.equal(game.owner, 0);
-  for (let i = 0; i < 720; i++) tick(game, world, forward, 1 / 120);
+  for (let i = 0; i < 1100 && game.owner === 0; i++) tick(game, world, forward, 1 / 120);
   assert.equal(game.owner, 1);
 });
 
@@ -667,4 +674,50 @@ test('Icequake warns, freezes only on the eruption and thaws', () => {
   assert.ok(p.freeze > 0);
   for (let i = 0; i < 70; i++) tick(game, world, idle, dt);
   assert.equal(p.freeze, 0);
+});
+
+test('every tableland ramp climbs to its top, and the escarpments block a straight run', () => {
+  const world = arena(field);
+  for (const t of tablelands)
+    for (const r of t.ramps) {
+      const game = newRound(12);
+      game.think = 10;
+      const p = game.players[0];
+      Object.assign(p, {
+        x: r.foot.x - r.ax * 0.5,
+        z: r.foot.z - r.az * 0.5,
+        angle: Math.atan2(r.ax, -r.az),
+      });
+      for (let i = 0; i < 200 && onRamp(r, p.x, p.z).along < 1.15; i++)
+        tick(game, world, { x: r.ax, z: r.az }, dt);
+      assert.ok(onRamp(r, p.x, p.z).along >= 1.15);
+      assert.ok(ground(p) > t.top - 0.05);
+    }
+  let faces = 0;
+  for (const t of tablelands)
+    for (let e = 0; e < t.shape.length; e++) {
+      const a = t.shape[e],
+        b = t.shape[(e + 1) % t.shape.length];
+      const mx = (a.x + b.x) / 2,
+        mz = (a.z + b.z) / 2,
+        len = Math.hypot(b.x - a.x, b.z - a.z);
+      let nx = (b.z - a.z) / len,
+        nz = -(b.x - a.x) / len;
+      if (inside(t.shape, mx + nx * 0.3, mz + nz * 0.3) > 0) [nx, nz] = [-nx, -nz];
+      const near = t.ramps.some((r) => {
+        const { along, across } = onRamp(r, mx, mz);
+        return Math.abs(across) < r.width && along > -1 && along < 2;
+      });
+      if (near || field.edge(mx + nx * 3, mz + nz * 3).distance < 0.5) continue;
+      const game = newRound(12);
+      game.think = 10;
+      const p = game.players[0];
+      Object.assign(p, { x: mx + nx * 3, z: mz + nz * 3, angle: Math.atan2(-nx, nz) });
+      for (let i = 0; i < 270; i++) {
+        tick(game, world, { x: -nx, z: -nz }, dt);
+        assert.ok(inside(t.shape, p.x, p.z) < 0);
+      }
+      faces++;
+    }
+  assert.ok(faces >= 3);
 });

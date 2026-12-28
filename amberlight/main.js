@@ -11,7 +11,7 @@ import { arena, newRound, tick, duration, modelScale, wrap } from './match.js';
 import { wallTilt } from './turn.js';
 
 import { pressure } from './pressure.js';
-import { gates, bridges, bounds, spread } from './terrain.js';
+import { gates, bridges, bounds, spread, tablelands } from './terrain.js';
 import { exitTime } from './powers.js';
 import { items } from '../server/src/plains';
 import { fieldFx } from './fieldFx.js';
@@ -50,6 +50,25 @@ function chart(world) {
     for (let z = -bounds.z; z < bounds.z; z += 0.25) if (world.icy({ x, z })) ctx.fillRect(x, z, 0.31, 0.31);
   ctx.fillStyle = '#cd9556';
   for (const b of bridges) ctx.fillRect(b.x - b.width / 2, b.z - b.depth / 2, b.width, b.depth);
+  // Raised ground: pale tops ringed by dark basalt, ramps as bright gaps.
+  for (const t of tablelands) {
+    ctx.beginPath();
+    t.shape.forEach((p, i) => (i ? ctx.lineTo(p.x, p.z) : ctx.moveTo(p.x, p.z)));
+    ctx.closePath();
+    ctx.fillStyle = '#e4f2f5';
+    ctx.fill();
+    ctx.strokeStyle = '#25323d';
+    ctx.lineWidth = 0.5;
+    ctx.stroke();
+    ctx.strokeStyle = '#f3d68b';
+    ctx.lineWidth = 0.7;
+    for (const r of t.ramps) {
+      ctx.beginPath();
+      ctx.moveTo(r.foot.x, r.foot.z);
+      ctx.lineTo(r.lip.x, r.lip.z);
+      ctx.stroke();
+    }
+  }
   return tile;
 }
 
