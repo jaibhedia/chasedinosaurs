@@ -12,6 +12,7 @@ export function contest(seed) {
   return {
     duel: null,
     near: false,
+    threat: 0,
     canGrab: false,
     rear: false,
     closeTime: 0,
@@ -38,6 +39,7 @@ function possess(game, index) {
   game.think = game.closeTime = 0;
   game.escape = null;
   game.near = game.canGrab = game.rear = false;
+  game.threat = 0;
 }
 function shove(holder, chaser, tail) {
   const c = Math.cos(holder.angle),
@@ -74,28 +76,25 @@ export function challenge(game, world, input, dt) {
   const x = chaser.x - holder.x,
     z = chaser.z - holder.z,
     d = Math.hypot(x, z);
-  const visible =
-    d < 4.2 &&
-    Math.abs(world.ground(holder) - world.ground(chaser)) < 1.55 &&
-    !holder.entering &&
-    !chaser.entering &&
-    world.clearance(holder, chaser, 0) === 1;
+  const visible = d < 6.5 && !holder.entering && !chaser.entering && world.clearance(holder, chaser, 0) === 1;
   const range = reach + magnet(chaser);
   let duel = game.duel;
   if (duel) {
     duel.age += dt;
     if (duel.age >= swipeTime + recovery) game.duel = duel = null;
   }
-  game.near = visible && d < range + 0.91;
+  const level = visible && Math.abs(world.ground(holder) - world.ground(chaser)) < 1.55;
+  game.threat = owner === 0 && visible && game.lock <= 0 ? Math.min(1, (6.5 - d) / (6.5 - range)) : 0;
+  game.near = level && d < range + 0.91;
   game.rear =
-    visible &&
+    level &&
     d < 3.05 &&
     -x * Math.sin(holder.angle) + z * Math.cos(holder.angle) > d * 0.72 &&
     ready(holder) &&
     ready(chaser) &&
     !holder.tailCooldown &&
     !duel;
-  game.canGrab = visible && d <= range && !duel && game.lock <= 0 && ready(chaser);
+  game.canGrab = level && d <= range && !duel && game.lock <= 0 && ready(chaser);
   game.closeTime = game.canGrab ? game.closeTime + dt : 0;
   if (game.rear && (owner === 0 ? input.tail : game.closeTime > 0.19 && game.defenses % 3 === 1)) {
     holder.tail = tailTime;
@@ -125,7 +124,7 @@ export function challenge(game, world, input, dt) {
     if (duel) duel.saved = true;
   }
   if (!duel || duel.result || duel.age < swipeTime) return;
-  if (!visible || d > range + 0.88 || !ready(chaser)) {
+  if (!level || d > range + 0.88 || !ready(chaser)) {
     duel.result = 'miss';
     game.lock = 0.43;
   } else if (duel.saved) {

@@ -6,7 +6,10 @@ export function controls(canvas, active, pause, changeView) {
     thumb = pad.querySelector('i');
   const requests = new Set();
   const pressed = new Set();
-  const actions = ['grab', 'power', 'item', 'tail'];
+  const actions = ['grab', 'power', 'item', 'tail', 'cut'];
+  document.getElementById('cue').onpointerdown = () => {
+    if (active()) requests.add('grab');
+  };
   for (const name of actions) {
     const button = document.getElementById(name);
     button.onpointerdown = () => {
@@ -55,11 +58,12 @@ export function controls(canvas, active, pause, changeView) {
         }
       }
       input.yaw = wrap(input.yaw + turn * dt * 2.72);
-      const s = Math.sin(input.yaw),
-        c = Math.cos(input.yaw);
+      const throttle = Math.min(1, Math.hypot(right, forward));
       return {
-        x: s * forward + c * right,
-        z: -c * forward + s * right,
+        yaw: input.yaw,
+        forward: forward < -0.2 ? -throttle : throttle,
+        steer: Math.max(-1, Math.min(1, right)),
+        cut: requests.delete('cut'),
         grab: requests.delete('grab'),
         tail: requests.delete('tail'),
         power: requests.delete('power'),
@@ -78,6 +82,7 @@ export function controls(canvas, active, pause, changeView) {
       if (e.code === 'Space') requests.add('power');
       if (e.code === 'KeyE') requests.add('item');
       if (e.code === 'KeyQ') requests.add('grab');
+      if (e.code === 'KeyR') requests.add('cut');
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') requests.add('tail');
       if (e.code === 'KeyC') changeView();
       if (e.code === 'KeyP' || e.code === 'Escape') pause();

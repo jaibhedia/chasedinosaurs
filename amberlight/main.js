@@ -3,11 +3,13 @@ import { makeFjord } from './fjord.js';
 import { runner } from './dinosaurs.js';
 import { animateHands } from './hands.js';
 import { swipeTime, recovery, canSave } from './duel.js';
-import { makeEffects, footprints } from './arenaFx.js';
+import { makeEffects, footprints, turnMarks } from './arenaFx.js';
 import { makeGrade } from './grade.js';
 import { controls } from './controls.js';
 import { rig } from './stride.js';
-import { arena, newRound, tick, duration, modelScale } from './match.js';
+import { arena, newRound, tick, duration, modelScale, wrap } from './match.js';
+import { cutDuration } from './turn.js';
+import { pressure } from './pressure.js';
 import { gates, bridges, bounds, spread } from './terrain.js';
 import { exitTime } from './powers.js';
 import { items } from '../server/src/plains';
@@ -71,24 +73,17 @@ function hud(game, input, world) {
   $('tail').querySelector('span').textContent = d.tailCooldown
     ? `Tail ${d.tailCooldown.toFixed(1)}s`
     : 'Tail swipe';
-  const cue = $('cue');
-  const key = coarse ? '' : navigator.getGamepads?.()[0] ? 'A · ' : 'Q · ';
-  let prompt = '';
-  if (duel?.result) {
-    if (duel.result === 'taken') prompt = owner === 0 ? 'Got it! Run!' : 'Mort stole it!';
-    else if (duel.result === 'save') prompt = owner === 0 ? 'Saved! Run!' : 'Mort saved it!';
-    else prompt = owner === 0 ? 'Escaped!' : 'Out of reach';
-  } else if (incoming) prompt = duel.saved ? 'Guarding!' : save ? key + 'Save now!' : 'Guard recovering';
-  else if (duel) prompt = 'Grabbing…';
-  else if (d.tail) prompt = 'Tail swipe!';
-  else if (d.stumble) prompt = 'Off balance';
-  else if (owner === 1 && game.canGrab) prompt = key + 'Grab!';
-  else if (owner === 0 && game.near && game.lock <= 0)
-    prompt = d.guardCooldown ? 'Guard recovering' : 'Mort close · Watch his claws';
-  cue.hidden = !prompt;
-  cue.textContent = prompt;
-  cue.classList.toggle('urgent', !!incoming && !duel.saved);
-  if (incoming) cue.style.setProperty('--time', `${100 * (1 - duel.age / swipeTime)}%`);
+  $('cut').classList.toggle('lit', d.brace);
+  $('cut').classList.toggle('spent', !!d.cut);
+  $('cut').querySelector('span').textContent = d.cut
+    ? d.cut.age < 0.55
+      ? d.cut.kick
+        ? 'Wall kick!'
+        : 'Skidding'
+      : `Cut ${(cutDuration - d.cut.age).toFixed(1)}s`
+    : d.brace
+      ? 'Wall kick'
+      : 'Sharp turn';
   powerLabel.textContent = d.power
     ? `Speed ${d.power.toFixed(1)}s`
     : d.cooldown
@@ -113,8 +108,9 @@ function hud(game, input, world) {
           ? (e.name === 'Meteor shower' ? 'Icequake' : e.name) +
             (e.age < 0 ? ` in ${Math.ceil(-e.age / 1000)}s` : '')
           : '';
-  $('event').hidden = !notice || !!prompt;
-  $('event').textContent = notice;
+  const feedback = d.tail ? 'Tail swipe!' : d.stumble ? 'Off balance' : notice;
+  $('event').hidden = !feedback || !!duel || !!ready;
+  $('event').textContent = feedback;
   $('objective').textContent =
     ['Reach the egg', 'You have it · Run!', 'Catch Mort'][game.owner + 1] +
     (game.owner >= 0 && game.lock > 0
@@ -164,6 +160,7 @@ async function start() {
   const hands = animateHands(camera, stage);
   scene.add(camera);
   const tracks = footprints(stage, world.ground, world.icy);
+  const scrape = turnMarks(stage, world.ground);
   const poses = models.map((model, i) => rig(model, i === 1, world.ground, tracks.stamp));
   const { egg, gem, flakes } = makeEffects(stage);
   const updateField = fieldFx(stage, world, models);
@@ -179,6 +176,7 @@ async function start() {
   let cameraGround = world.ground(game.players[0]),
     grade = 0;
   const crossing = $('crossing');
+  const tension = pressure(coarse);
   let frames = 0,
     since = 0,
     slow = 0,
@@ -203,6 +201,7 @@ async function start() {
   }
   function draw(dt, now) {
     const [p] = game.players;
+    tension(game, dt, reduced.matches);
     const time = duration - game.time;
     let gait;
     for (const [i, m] of models.entries()) {
@@ -220,6 +219,7 @@ async function start() {
       if (!i) gait = step;
     }
     tracks.fade(time);
+    scrape(p, time);
     const owner = game.players[game.owner];
     if (owner) {
       // Leave the carrier's head and leading foot readable from the higher camera.
@@ -283,7 +283,10 @@ async function start() {
         p.z + c * arm + lead.y - s * weight * 0.063,
       );
     }
-    if (!reduced.matches && p.knock) pitch += Math.sin(time * 72) * p.knock * 0.12;
+    if (!reduced.matches) {
+      if (p.knock) pitch += Math.sin(time * 72) * p.knock * 0.12;
+      roll -= p.bank * (fp ? 0.02 : 0.032) * (1 + p.skid);
+    }
     camera.rotation.set(-pitch, -input.yaw, roll, 'YXZ');
     updateField(game, camera, reduced.matches, fp);
     models[0].g.visible = !fp;
@@ -362,6 +365,7 @@ async function start() {
     for (let i = 0; i < steps; i++) {
       tick(game, world, input.command(dt / steps), dt / steps);
       const player = game.players[0];
+      input.yaw = wrap(input.yaw + player.viewTurn);
       if (player.gateTurn) {
         input.yaw += player.gateTurn;
         lead.set(0, 0);

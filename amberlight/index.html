@@ -15,6 +15,7 @@
     <canvas id="world" aria-label="Frostbite Fjord chase arena"></canvas>
     <div id="hud" hidden>
       <div id="crossing"></div>
+      <div id="danger"><canvas id="embers" width="960" height="540"></canvas></div>
       <div id="board">
         <div id="blue">Doux <strong id="yourScore">0.0</strong></div>
         <time id="clock">0:45</time>
@@ -23,13 +24,17 @@
       <div id="objective">Grab the egg</div>
       <div id="event" hidden></div>
       <canvas id="map" width="288" height="288" aria-label="Arena radar"></canvas>
-      <div id="cue" hidden></div>
+      <div id="release" hidden>
+        <i></i><i></i>
+        <button id="cue" aria-live="polite" tabindex="-1"></button>
+      </div>
       <div id="tools">
         <button id="camera" title="Switch camera (C)">First person</button>
         <button id="pause" aria-label="Pause" title="Pause (P)">Ⅱ</button>
       </div>
       <div id="stick"><i></i></div>
       <div id="abilities">
+        <button id="cut"><kbd>R</kbd><span>Sharp turn</span></button>
         <button id="grab"><kbd>Q</kbd><span>Grab</span></button>
         <button id="tail"><kbd>Shift</kbd><span>Tail swipe</span></button>
         <button id="power"><kbd>Space</kbd><span>Super Speed</span></button>
@@ -47,11 +52,12 @@
         <button id="restart" hidden>Restart</button>
       </div>
       <p class="keys">
-        WASD gallop · Mouse or ← → look · C camera<br />Q grab / save · Shift tail swipe · Space Super Speed ·
-        E item · P pause
+        W run · A/D bank · R + turn to skid or kick off ice walls<br />Mouse or ← → look · C camera · Q grab /
+        save · Shift tail swipe · Space Super Speed · E item · P pause
       </p>
       <p class="touch">
-        Left thumb to gallop · Swipe to look<br />Tap Grab or Save on cue · Tail swipe hits behind you
+        Stick to run and bank · Swipe to look<br />Tap Sharp turn while steering, or near an ice wall to kick
+        off<br />Tap Grab or Save on cue · Tail swipe hits behind you
       </p>
     </section>
     <script type="module" src="./main.js"></script>

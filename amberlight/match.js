@@ -3,6 +3,7 @@ import { collide } from './contact.js';
 import { actions, crossGate, fieldState, usePowers } from './powers.js';
 import { items } from '../server/src/plains';
 import { contest, defense, challenge } from './duel.js';
+import { steering, steerRunner } from './turn.js';
 
 // Match the 2D Fjord's 64px body, 504px/s Doux and 1280px reference view.
 // The foot radius is for terrain navigation; runners use their oriented outlines.
@@ -23,6 +24,7 @@ export function arena({
   icy,
   walls = [...banks, ...trees, ...posts],
   edge = null,
+  iceFace = null,
   paths = [],
 }) {
   function resolve(p) {
@@ -150,13 +152,14 @@ export function arena({
     while (next !== goal && clearance(a, next.prev, radius) === 1) next = next.prev;
     return next;
   }
-  return { walls, resolve, ground, icy, clearance, path, paths, edge };
+  return { walls, resolve, ground, icy, clearance, path, paths, edge, iceFace };
 }
 
 function racer(x, z, angle) {
   return {
     ...actions(),
     ...defense(),
+    ...steering(),
     x,
     z,
     angle,
@@ -250,7 +253,8 @@ export function tick(round, world, input, dt) {
   round.time -= dt;
   round.lock -= dt;
   const [you, bot] = round.players;
-  const commands = [input, steer(round, world, dt)];
+  const command = input.yaw === undefined ? input : steerRunner(you, input, world, dt);
+  const commands = [command, steer(round, world, dt)];
   usePowers(round, world, commands, dt);
   round.players.forEach((p, i) => {
     const { x, z } = commands[i],
@@ -268,6 +272,7 @@ export function tick(round, world, input, dt) {
     const pace =
       (i === 1 ? (4 * 118) / pixelsPerUnit : speed) *
       1.32 *
+      p.cutPace *
       (round.owner === i ? 0.86 : 1) *
       (powered ? 1.48 : pepper ? 1.32 : 1) *
       (p.stumble ? 0.74 : 1) *
@@ -282,7 +287,9 @@ export function tick(round, world, input, dt) {
     // Keep the 2D response curves even at the faster gallop.
     const reversing = p.vx * x + p.vz * z < 0;
     const response = ice ? (i === 0 ? (reversing ? 19 : 13) : 7) : i === 0 ? 64 : reversing ? 40 : 32;
-    const grip = 1 - Math.exp(-dt * (p.driving ? response : ice ? 4 : 40));
+    const sliding = p.skid && !p.cut?.kick;
+    const traction = sliding ? response + ((ice ? 5 : 7) - response) * p.skid : response;
+    const grip = 1 - Math.exp(-dt * (p.driving ? traction : ice ? 4 : 40));
     p.vx += (x * scale - p.vx) * grip;
     p.vz += (z * scale - p.vz) * grip;
     if (p.freeze || p.knock || p.stumble) p.dashLeft = 0;
@@ -310,10 +317,13 @@ export function tick(round, world, input, dt) {
     // correction must not turn a stopped runner around on the next frame.
     const dx = p.x - p.oldX,
       dz = p.z - p.oldZ;
-    const target = Math.hypot(dx, dz) > dt * 0.09 ? Math.atan2(dx, -dz) : p.angle;
-    p.angle += clamp(wrap(target - p.angle), -dt * 34, dt * 34);
+    let target = Math.hypot(dx, dz) > dt * 0.09 ? Math.atan2(dx, -dz) : p.angle;
+    if (sliding && p.driving) target += wrap(p.course - target) * p.skid;
+    const pivot = dt * (p.skid ? 10 : 34);
+    p.angle += clamp(wrap(target - p.angle), -pivot, pivot);
   });
   crossGate(round, world);
+  if (you.gateTurn) you.course = null;
   collide(you, bot, world, dt);
   challenge(round, world, input, dt);
   // Animate the resolved travel, including wall slides and player separation.
@@ -335,16 +345,19 @@ export function tick(round, world, input, dt) {
     p.speed = travel / dt;
     p.ice = world.icy(p);
     const heavy = p === bot;
-    p.effort += ((p.driving ? 1 : 0) - p.effort) * (1 - Math.exp(-dt * 18));
+    const bound = p.driving ? clamp((p.speed - 1.6) / 3.35, 0, 1) * (1 - p.skid) : 0;
+    p.effort += (bound - p.effort) * (1 - Math.exp(-dt * 11));
     // At speed add airborne distance, rather than accelerating the foot cycle.
-    const cadence = (heavy ? 2.04 : 2.52) + 0.21 * p.effort;
+    const cadence = (heavy ? 2.04 : 2.52) - 0.23 * p.effort;
     const length = Math.max(heavy ? 1.6 : 1.34, p.speed / cadence);
     p.stride = Math.max(
       p.speed / (cadence + 0.15),
       p.stride + (length - p.stride) * (1 - Math.exp(-dt * 18)),
     );
     // Coast with shorter catch steps instead of locking both feet in place.
-    p.phase = (p.phase + (travel / p.stride) * (!p.driving && p.ice ? 0.65 : 1)) % 1;
+    const jog = (travel / p.stride) * (!p.driving && p.ice ? 0.65 : 1);
+    const scramble = p.skid * Math.min(1, p.speed / 2);
+    p.phase = (p.phase + jog * (1 - scramble) + dt * 4.55 * scramble) % 1;
   }
   if (round.owner >= 0) round.players[round.owner].score += dt;
 }

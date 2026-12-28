@@ -67,6 +67,31 @@ function splitWater(path, b) {
 const coast = [outer, ...splitWater(east, shortcuts[0]), ...splitWater(west, shortcuts[1]), ...ridges];
 export const firstRidge = coast.length - ridges.length;
 export const paths = coast.map((path) => path.map(local));
+// Project onto the same glacier segments used by the collision survey.
+// Open water, bridge sides and scenery cannot serve as a launch surface.
+const faces = paths.slice(firstRidge).flatMap((path) =>
+  path.map((a, i) => {
+    const b = path[(i + 1) % path.length],
+      dx = b.x - a.x,
+      dz = b.z - a.z;
+    return { a, dx, dz, length2: dx * dx + dz * dz };
+  }),
+);
+function iceFace(p) {
+  let best = 1,
+    face = null;
+  for (const { a, dx, dz, length2 } of faces) {
+    const t = clamp(((p.x - a.x) * dx + (p.z - a.z) * dz) / length2, 0, 1);
+    const x = a.x + dx * t,
+      z = a.z + dz * t;
+    const d = (x - p.x) ** 2 + (z - p.z) ** 2;
+    if (d >= best || d === 0) continue;
+    best = d;
+    const len = Math.sqrt(d);
+    face = { x, z, nx: (p.x - x) / len, nz: (p.z - z) / len };
+  }
+  return face;
+}
 const clearing = new Clearing(w, h, coast);
 export function edge(x, z) {
   const hit = clearing.edge(w / 2 + x * survey, h / 2 + z * survey);
@@ -244,5 +269,5 @@ export function terrain() {
   }
   const ground = (p) => surface(p, false);
   const icy = (p) => !!surface(p, true);
-  return { positions, bed, indices, ground, icy, edge, paths, walls: obstacles };
+  return { positions, bed, indices, ground, icy, edge, paths, walls: obstacles, iceFace };
 }

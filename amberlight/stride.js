@@ -17,8 +17,10 @@ function bindLeg(side, mort) {
 /** @returns {[number[],number[],number[],number[],number]} */
 function legPose(swing, amount, bob, z, rise, mort, effort) {
   const lift = Math.sin(Math.PI * swing);
-  const recovery = mort ? 0.25 + 0.08 * effort : 0.36 + 0.12 * effort;
-  const heel = [0.1 + rise + amount * (recovery * lift * lift + 0.07 * lift), z];
+  const recovery = mort ? 0.25 + 0.32 * effort : 0.36 + 0.34 * effort;
+  // Tuck the heel just after toe-off, then unfold before reaching forward.
+  const fold = lift * lift * (1 + 0.38 * effort * Math.cos(swing * Math.PI));
+  const heel = [0.1 + rise + amount * (recovery * fold + 0.07 * lift), z];
   // Fold the ankle as the foot trails back so the knee stays under the hip.
   const hock = [heel[0] + 0.426 - 0.09 * amount * lift, 0.25 + 0.71 * heel[1] + 0.13 * amount * lift];
   const pelvis = [hip[0] + bob, hip[1]];
@@ -200,9 +202,20 @@ export function rig(model, mort, ground, stamp) {
     const t = player.phase,
       drive = player.effort * amount;
     const stride = player.stride / modelScale;
-    const stance = Math.min(mort ? 0.48 : 0.42, ((mort ? 1.58 : 1.28) + 0.2 * drive) / stride);
+    // Two hind-leg pushes, a shorter gathering step and a long suspended
+    // extension. Keep phase continuous between the jog, bound and skid.
+    const stance = Math.min(
+      (mort ? 0.48 : 0.42) - 0.17 * drive,
+      ((mort ? 1.58 : 1.28) + 0.25 * drive) / stride,
+    );
+    const lead = 0.5 - (mort ? 0.07 : 0.096) * drive;
     const step = (t - stance / 2) * tau;
-    const beat = Math.cos(step * 2);
+    const cycle = (t + 1 - stance / 2) % 1;
+    const flight = cycle < lead ? cycle / lead : (cycle - lead) / (1 - lead);
+    const beat = Math.cos(flight * tau);
+    const extend = drive * Math.sin(flight * Math.PI) ** 2 * (cycle < lead ? 0.36 : 1);
+    const scramble = player.skid * amount;
+    const kick = player.cut?.kick ? Math.sin(Math.PI * Math.min(1, player.cut.age / 0.31)) : 0;
     const weight = Math.cos(step) * amount;
     const strike =
       duel && duel.from !== index
@@ -214,7 +227,10 @@ export function rig(model, mort, ground, stamp) {
     // folds the heels higher, lowers the head and tucks the arms at speed.
     const bob =
       (mort ? -0.115 * beat - 0.029 * Math.cos(step * 4) : -0.086 * beat) * amount -
-      0.078 * drive -
+      0.08 * drive +
+      0.17 * extend -
+      0.16 * scramble +
+      0.12 * kick -
       0.085 * dive -
       0.075 * Math.abs(launch) +
       0.018 * Math.sin(time * (mort ? 2.2 : 3)) * (1 - amount);
@@ -226,17 +242,21 @@ export function rig(model, mort, ground, stamp) {
     slope += (T.MathUtils.clamp(incline, -0.36, 0.36) - slope) * (1 - Math.exp(-dt * 13));
     // Load the supporting hip, then let the shoulders and tail counter-rotate.
     // Move the upper leg with the hip; the foot anchors stay in world space.
-    const shift = weight * (mort ? 0.132 : 0.107);
-    const bank = player.turn * amount;
+    const shift = weight * (mort ? 0.132 : 0.107) + 0.1 * player.bank * amount;
+    const bank = (player.turn * 0.65 + player.bank * 3.7) * amount;
     const lean =
-      bank * 0.027 +
+      bank * 0.053 +
+      player.bank * 0.11 * scramble +
       weight * (mort ? 0.091 : 0.057) +
       player.stumble * 1.05 * (c * player.pushX + s * player.pushZ);
-    const twist = Math.sin(step - 0.32) * amount * (mort ? 0.042 : 0.065) - bank * 0.012 + 0.21 * lash;
+    const twist = Math.sin(step - 0.32) * amount * (mort ? 0.042 : 0.065) - bank * 0.024 + 0.21 * lash;
     const pitch =
       slope * 0.63 +
       (mort ? -0.065 : -0.128) * drive +
       (mort ? 0.038 : 0.021) * beat * amount -
+      0.085 * extend +
+      0.074 * drive * Math.sin(flight * tau) +
+      0.105 * scramble -
       0.115 * launch -
       0.13 * dive -
       0.07 * strike;
@@ -248,18 +268,19 @@ export function rig(model, mort, ground, stamp) {
     );
     for (let i = 0; i < 2; i++) {
       const base = 1 + 4 * i,
-        phase = (t + i * 0.5) % 1;
+        phase = (t + i * (1 - lead)) % 1;
       const swing = Math.max(0, (phase - stance) / (1 - stance));
       const reach = (stride * stance) / 2;
       const sweep = swing
-        ? reach * Math.cos(Math.PI * swing) + ((mort ? 0.17 : 0.28) + 0.14 * drive) * Math.sin(tau * swing)
+        ? reach * Math.cos(Math.PI * swing) + ((mort ? 0.17 : 0.28) + 0.34 * drive) * Math.sin(tau * swing)
         : stride * phase - reach;
       const side = i ? -0.326 : 0.348;
-      let z = 0.105 + amount * sweep,
-        lateral = 0;
+      const outside = side * player.bank < 0;
+      let z = 0.105 + amount * sweep * (1 - 0.46 * scramble) + (outside ? 0.32 : -0.12) * scramble,
+        lateral = scramble * (side * 0.58 - player.bank * 0.23);
       // Pin the ball of the foot in the world through stance. Release it
       // early on a hard pivot rather than stretching the leg across the body.
-      if (swing || !running || player.speed < 0.3) anchors[i] = null;
+      if (swing || !running || player.speed < 0.3 || scramble > 0.15) anchors[i] = null;
       else if (!anchors[i]) {
         const x = player.x + modelScale * (c * side - s * (z - 0.17));
         const footZ = player.z + modelScale * (s * side + c * (z - 0.17));
@@ -278,7 +299,7 @@ export function rig(model, mort, ground, stamp) {
       const rise =
         (sample((side + lateral) * modelScale, (z - 0.17) * modelScale) - g.position.y) / modelScale;
       const rest = binds[i],
-        to = legPose(swing, amount, bob, z, rise, mort, drive);
+        to = legPose(swing, amount * (1 - 0.58 * scramble), bob, z, rise, mort, drive);
       soles[i].position.set(side + lateral, rise + 0.02, z - 0.17);
       soles[i].material.opacity = 0.92 * (1 - amount * Math.sin(swing * Math.PI));
       soles[i].rotation.copy(shade.rotation);
@@ -295,7 +316,9 @@ export function rig(model, mort, ground, stamp) {
         to[3][1] - sin * rest[3][0] - y * rest[3][1],
       );
       const arm = bones[9 + i].matrix.makeRotationX(
-        -(mort ? 0.2 : 0.36) * amount * Math.cos(phase * tau - 0.3) -
+        -(mort ? 0.2 : 0.36) * amount * Math.cos(phase * tau - 0.3) +
+          0.38 * extend +
+          (outside ? 0.65 : -0.3) * scramble -
           drive * (mort ? 0.16 : 0.48) +
           strike * 1.55 -
           0.45 * dive,
@@ -310,11 +333,14 @@ export function rig(model, mort, ground, stamp) {
       const bend =
         ((Math.sin(t * tau - 0.58 * j) * (mort ? 0.085 : 0.145) * amount * (1 - 0.53 * drive) +
           Math.sin(time * 1.9) * 0.029 +
-          player.turn * 0.041 +
+          player.turn * 0.041 -
+          player.bank * (0.32 + scramble * 0.43) +
           lash * 1.19) *
           j) /
         3;
-      const tail = bones[10 + j].matrix.makeRotationFromEuler(new T.Euler(0.46 * slope, bend, 0));
+      const tail = bones[10 + j].matrix.makeRotationFromEuler(
+        new T.Euler(0.46 * slope - 0.077 * drive * Math.sin(tau * t - 0.48 * j), bend, 0),
+      );
       tail.setPosition(
         -0.58 * Math.sin(bend) + shift * (1 - j / 3),
         bob * (1 - j / 3),

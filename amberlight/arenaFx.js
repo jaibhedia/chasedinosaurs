@@ -1,5 +1,127 @@
 import { T, range, PI, sin, cos, group, lit, mesh } from './shapes.js';
 import { blur, glow, canvasTex } from './effects.js';
+import { elevation } from './terrain.js';
+
+// The grooves are strips between consecutive pairs of foot positions.
+// Sample the terrain along both edges so they climb ramps with the runner.
+export function turnMarks(stage, ground) {
+  const scratch = canvasTex((ctx) => {
+    for (const x of [18, 62, 105]) {
+      ctx.fillStyle = '#13364ab8';
+      ctx.fillRect(x - 8, 0, 20, 128);
+      ctx.fillStyle = '#d6ffff';
+      ctx.fillRect(x - 7, 0, 8, 128);
+    }
+  });
+  const count = 42;
+  const geo = new T.PlaneGeometry(1, 1, 1, 2 * count - 1);
+  const pos = geo.attributes.position;
+  const colors = new T.BufferAttribute(new Float32Array(pos.count * 4), 4);
+  geo.setAttribute('color', colors);
+  // Each independent strip has two vertices per row. Disconnect the
+  // neighbouring strip by dropping the intervening triangles.
+  const indices = [];
+  for (let i = 0; i < count; i++) {
+    const a = 4 * i;
+    indices.push(a, a + 1, a + 2, a + 2, a + 1, a + 3);
+  }
+  geo.setIndex(indices);
+  const tracks = mesh(
+    stage,
+    geo,
+    new T.MeshBasicMaterial({
+      map: scratch,
+      side: T.DoubleSide,
+      transparent: true,
+      depthWrite: false,
+      vertexColors: true,
+    }),
+  );
+  tracks.frustumCulled = false;
+  const fracture = canvasTex((ctx) => {
+    let seed = 421;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    ctx.beginPath();
+    for (let i = 0; i < 9; i++) {
+      const a = i * 2.4;
+      let x = 64,
+        y = 64;
+      ctx.moveTo(x, y);
+      for (let j = 0; j < 5; j++) {
+        const turn = a + rnd() * 1.2 - 0.6;
+        x += cos(turn) * 12;
+        y += sin(turn) * 12;
+        ctx.lineTo(x, y);
+        if (j === 1 || j === 3) {
+          ctx.lineTo(x + cos(turn + 1) * 13, y + sin(turn + 1) * 13);
+          ctx.moveTo(x, y);
+        }
+      }
+    }
+    ctx.strokeStyle = '#053b59';
+    ctx.lineWidth = 3.8;
+    ctx.stroke();
+    ctx.strokeStyle = '#ceffff';
+    ctx.lineWidth = 1.7;
+    ctx.stroke();
+  });
+  const crack = mesh(
+    stage,
+    new T.PlaneGeometry(1.26, 1.05),
+    new T.MeshBasicMaterial({
+      map: fracture,
+      transparent: true,
+      depthWrite: false,
+      side: T.DoubleSide,
+    }),
+  );
+  const born = new Float32Array(count).fill(-10);
+  let runner,
+    last = null,
+    cursor = 0;
+  return (p, time) => {
+    if (runner !== p) {
+      runner = p;
+      last = null;
+      born.fill(-10);
+    }
+    const age = p.cut?.age ?? Infinity;
+    const face = p.cut?.kick?.face;
+    crack.visible = !!face && age < 1.24;
+    if (crack.visible) {
+      const { x, z, nx, nz } = face;
+      crack.position.set(x + nx * 0.28, elevation(x, z) + 0.59, z + nz * 0.28);
+      crack.rotation.y = Math.atan2(nx, nz);
+      crack.scale.setScalar(0.45 + 0.55 * Math.min(1, age * 14));
+      crack.material.opacity = Math.min(1, (1.24 - age) * 1.9);
+    }
+    if (!p.skid || p.entering || p.warp || p.speed < 0.35) last = null;
+    else if (!last || Math.hypot(last.x - p.x, last.z - p.z) > 0.105) {
+      const point = { x: p.x, z: p.z, c: cos(p.angle), s: sin(p.angle) };
+      if (last)
+        for (const side of [-1, 1]) {
+          let i = 4 * cursor;
+          for (const q of [last, point])
+            for (const lane of [-0.062, 0.062]) {
+              const x = q.x + q.c * (side * 0.195 + lane),
+                z = q.z + q.s * (side * 0.195 + lane);
+              pos.setXYZ(i++, x, ground({ x, z }) + 0.018, z);
+            }
+          born[cursor] = time;
+          cursor = (cursor + 1) % count;
+          pos.needsUpdate = true;
+        }
+      last = point;
+    }
+    tracks.visible = false;
+    for (let i = 0; i < count; i++) {
+      const alpha = Math.max(0, 1 - (time - born[i]) / 1.18);
+      if (alpha > 0) tracks.visible = true;
+      for (let k = 4 * i; k < 4 * i + 4; k++) colors.setXYZW(k, 1, 1, 1, alpha);
+    }
+    if (tracks.visible) colors.needsUpdate = true;
+  };
+}
 
 // A short, bounded trail in world space. Only stamp on a new footfall.
 export function footprints(stage, ground, icy) {

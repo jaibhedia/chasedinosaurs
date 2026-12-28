@@ -11,6 +11,78 @@ const ice = { banks: [], trees: [], posts: [], ground: () => 0, icy: () => true 
 const field = terrain();
 const { ground } = field;
 
+// Drive Doux like the controls do: camera yaw, throttle and a steering tilt.
+function carve(game, world, ticks, control) {
+  const p = game.players[0];
+  for (let i = 0; i < ticks; i++) {
+    tick(game, world, { yaw: control.yaw, forward: 1, ...control.at?.(i) }, dt);
+    control.yaw += p.viewTurn;
+  }
+  return p;
+}
+
+test('steering banks into a gradual arc instead of snapping to a new heading', () => {
+  const game = newRound(12),
+    world = arena(ice),
+    control = { yaw: 0 };
+  game.think = 10;
+  Object.assign(game.players[0], { x: 0, z: 15, angle: 0 });
+  const p = carve(game, world, 60, control);
+  assert.ok(p.speed > 8);
+  control.at = () => ({ steer: 1 });
+  carve(game, world, 9, control);
+  assert.ok(p.angle > 0.02 && p.angle < 0.3);
+  assert.ok(p.bank > 0.3 && p.bank < 0.9);
+  carve(game, world, 23, control);
+  const settled = control.yaw;
+  control.at = undefined;
+  carve(game, world, 90, control);
+  assert.ok(Math.abs(p.bank) < 0.01);
+  assert.ok(Math.abs(control.yaw - settled) < 0.15);
+  assert.ok(p.speed > 8);
+});
+
+test('a planted cut skids, slows, scratches the snow pace back and recovers within 2.1 seconds', () => {
+  const game = newRound(12),
+    world = arena(ice),
+    control = { yaw: 0 };
+  game.think = 10;
+  const p = game.players[0];
+  Object.assign(p, { x: 0, z: 15, angle: 0 });
+  carve(game, world, 60, control);
+  const top = p.speed;
+  control.at = (i) => ({ steer: 1, cut: i === 0 });
+  carve(game, world, 32, control);
+  assert.ok(p.cut && !p.cut.kick);
+  assert.ok(p.speed < top * 0.62);
+  assert.ok(p.skid > 0.5);
+  assert.ok(control.yaw > 1.5);
+  control.at = undefined;
+  carve(game, world, 160, control);
+  assert.equal(p.cut, null);
+  assert.equal(p.skid, 0);
+  assert.ok(p.speed > top * 0.97);
+});
+
+test('a cut beside an ice wall kicks off it, keeping momentum without the skid penalty', () => {
+  const game = newRound(12),
+    world = arena(field),
+    control = { yaw: 0 };
+  game.think = 10;
+  const p = game.players[0];
+  Object.assign(p, { x: -4, z: -2.75, vz: -7, angle: 0, speed: 7, driving: true });
+  assert.ok(field.iceFace(p));
+  control.at = () => ({ steer: 1, cut: true });
+  carve(game, world, 1, control);
+  assert.ok(p.cut?.kick);
+  const turned = Math.atan2(p.vx, -p.vz);
+  assert.ok(turned > 0.5);
+  control.at = () => ({ steer: 1 });
+  carve(game, world, 30, control);
+  assert.ok(p.speed > 7);
+  assert.equal(p.cutPace, 1);
+});
+
 test('a direct run wins the pickup, Mort pursues, scores and stops at the buzzer', () => {
   const game = newRound(12);
   const world = arena(field);

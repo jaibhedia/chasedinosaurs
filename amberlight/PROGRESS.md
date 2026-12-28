@@ -2,18 +2,18 @@
 
 **Branch:** `prototype/amberlight-3d`, based on the approved Undertow map (`a441cfa`). See [OVERVIEW.md](OVERVIEW.md) for the creative and technical direction.
 
-**Run:** `npm run dev:3d` → `/amberlight/`. For a production-size preview run `npm run build:3d` then `npm run preview:3d`. Add `?stats` for timing. WASD gallops, mouse or arrows turn, Q grabs/saves, Shift swipes the tail, Space uses Super Speed, E uses a pickup, C swaps cameras, P pauses.
+**Run:** `npm run dev:3d` → `/amberlight/`. For a production-size preview run `npm run build:3d` then `npm run preview:3d`. Add `?stats` for timing. W runs, A/D bank into a turn, R + A/D skids into a sharp cut (or kicks off a nearby ice wall), Q grabs/saves, Shift swipes the tail, Space uses Super Speed, E uses a pickup, C swaps cameras, P pauses.
 
 **Fjord:** `terrain.js` spaces the Undertow survey at 60 px/unit while runners retain 104 px/unit. Two raised shortcuts split the inlets inside the original crossings. The radar, terrain and bot use the same shoreline. Use `world.icy(p)` for traction, `world.ground(p)` for height. Portals link the high pass and harbor.
 
-**Movement:** `stride.js` plants feet and animates the gallop, lunge, stumble and tail. Base speed is the previous 1.32× sprint, with a 14% carrier penalty. `contact.js` blocks at the haunches, torso and head. Both cameras follow slope and footfalls.
+**Movement:** `turn.js` turns steering into a bank that builds over ~0.3 s and carves at 2.4 rad/s; the camera follows the runner's heading. A cut plants the feet, drops pace to ~47%, skids and recovers fully in 2.05 s. Beside a glacier face (`terrain.iceFace`) the same input kicks off the wall at 94% speed and cracks the ice. `stride.js` blends a jog into a two-legged bound: two quick pushes, a long suspended reach, heel tuck, tail counterweight, and frantic short steps during a skid. `arenaFx.turnMarks` draws fading claw grooves. Base speed is the previous 1.32× sprint, with a 14% carrier penalty. `contact.js` blocks at the haunches, torso and head.
 
-**Duel:** `duel.js` checks range and line of sight. The swipe lasts 320 ms with 140 ms of early Save tolerance. Breaking range can also evade it. New possession is protected for 1.65 s. Rear-only tail swipe briefly deflects a pursuer, then cools down for 4.5 s. `hands.js` handles first-person claws, juggling and transfers.
+**Duel:** `duel.js` checks range and line of sight. The swipe lasts 320 ms with 140 ms of early Save tolerance. Breaking range can also evade it. New possession is protected for 1.65 s. Rear-only tail swipe briefly deflects a pursuer, then cools down for 4.5 s. `hands.js` handles first-person claws, juggling and transfers. `pressure.js` drives the holder's red vignette (from 6.5 units), the pulsing fire rim inside grab range, the large Bangers callout and the outcome ripple; Bangers is bundled under `art/` with its OFL licence.
 
 **Skills:** `powers.js` and `fieldFx.js` handle Super Speed, Mort’s Quick Blast, portals, six pickups and field events. Dash has a shock ring, Super Speed a twisting wake. First person uses peripheral streaks. Shared field rules use milliseconds; runner timers use seconds.
 
-**Verified:** `npm run check:3d` (22 tests), `npm run build:3d`, `npm run typecheck` and formatting passed. Checked both camera views, shortcuts and timed saves on keyboard and emulated touch. Apple M1 Chrome: ~1.17 MB compressed, 60 FPS at 1280×720, 17.8 ms p95 frame interval over 5.2 seconds.
+**Verified:** `npm run check:3d` (25 tests), `npm run build:3d`, `npm run typecheck` and formatting passed. Checked gallop side views, skid and wall kick, vignette stages and outcome ripple, and timed saves on keyboard and emulated touch. Apple M1 Chrome: ~1.2 MB compressed, 60 FPS at 1280×720, 18.5 ms p95 frame interval over 5.2 seconds.
 
-**Next:** Playtest Save timing and escape space. Check real phones and eventually four-player congestion. Amberlight is still solo only.
+**Next:** Playtest bank rate, cut recovery and wall-kick reach. Tune vignette intensity on real phones. Amberlight is still solo only; Mort does not use cuts yet.
 
 **For the next agent:** After each meaningful change, refresh the status, checks and next step here. Keep it short, distinguish measured results from targets, and flag blockers. Update the overview if the direction changes.
