@@ -691,12 +691,13 @@ test('every ramp climbs to its top, and no cliff can be climbed from below', () 
       for (let i = 0; i < 260 && onRamp(r, p.x, p.z).along < 1.15; i++)
         tick(game, world, { x: r.ax, z: r.az }, dt);
       assert.ok(onRamp(r, p.x, p.z).along >= 1.15, `${t.name} ramp at ${r.foot.x},${r.foot.z}`);
-      assert.ok(ground(p) > t.top - 0.05);
+      // Tops swell and dip a little, never more than a fifth of a unit.
+      assert.ok(ground(p) > t.top - 0.25);
     }
   let faces = 0;
   for (const l of ledges) {
     const len = Math.hypot(l.bx - l.ax, l.bz - l.az);
-    if (len < 3) continue;
+    if (len < 1.2) continue;
     const mx = (l.ax + l.bx) / 2,
       mz = (l.az + l.bz) / 2;
     if (field.edge(mx + l.nx * 3, mz + l.nz * 3).distance < 0.5) continue;
@@ -716,14 +717,16 @@ test('every ramp climbs to its top, and no cliff can be climbed from below', () 
     assert.ok(world.clearance(foot, top, radius) < 1);
     faces++;
   }
-  assert.ok(faces >= 20);
+  assert.ok(faces >= 40);
 });
 
 test('a runner leaps off a cliff edge, falls under gravity and lands running', () => {
   const world = arena(field);
+  // The tallest stretch of basalt cliff.
+  const drop = (l) => l.top - ground({ x: (l.ax + l.bx) / 2 + l.nx * 3, z: (l.az + l.bz) / 2 + l.nz * 3 });
   const l = ledges
-    .filter((l) => !l.ice)
-    .sort((a, b) => Math.hypot(b.bx - b.ax, b.bz - b.az) - Math.hypot(a.bx - a.ax, a.bz - a.az))[0];
+    .filter((l) => !l.ice && Math.hypot(l.bx - l.ax, l.bz - l.az) > 1.2)
+    .sort((a, b) => drop(b) - drop(a))[0];
   const mx = (l.ax + l.bx) / 2,
     mz = (l.az + l.bz) / 2;
   const game = newRound(12);

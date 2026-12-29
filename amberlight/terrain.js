@@ -12,6 +12,91 @@ export const pixels = ({ x, z }) => ({ x: x * survey + frame.w / 2, y: z * surve
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const easeIn = (t) => t * t * (3 - 2 * t);
+// Repeatable value noise in [-1, 1], and a three-scale blend of it.
+function hash(i, j) {
+  let h = Math.imul(i, 374761393) + Math.imul(j, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+export function noise(x, z) {
+  const i = Math.floor(x),
+    j = Math.floor(z);
+  const u = easeIn(x - i),
+    v = easeIn(z - j);
+  const a = hash(i, j),
+    b = hash(i + 1, j),
+    c = hash(i, j + 1),
+    d = hash(i + 1, j + 1);
+  return (a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v) * 2 - 1;
+}
+const fbm = (x, z) =>
+  noise(x / 46, z / 46) + 0.38 * noise(x / 17 + 31, z / 17 - 7) + 0.1 * noise(x / 6.5 - 13, z / 6.5 + 5);
+// Smooth a polyline of [x, z, ...extra] through Catmull-Rom curves.
+/** @param {number[][]} points */
+function curve(points, step = 1.2) {
+  const out = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[Math.max(0, i - 1)],
+      p1 = points[i],
+      p2 = points[i + 1],
+      p3 = points[Math.min(points.length - 1, i + 2)];
+    const n = Math.max(1, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / step));
+    for (let k = 0; k < n; k++) {
+      const t = k / n,
+        t2 = t * t,
+        t3 = t2 * t;
+      out.push(
+        p1.map(
+          (_, c) =>
+            0.5 *
+            (2 * p1[c] +
+              (-p0[c] + p2[c]) * t +
+              (2 * p0[c] - 5 * p1[c] + 4 * p2[c] - p3[c]) * t2 +
+              (-p0[c] + 3 * p1[c] - 3 * p2[c] + p3[c]) * t3),
+        ),
+      );
+    }
+  }
+  out.push(points[points.length - 1]);
+  return out;
+}
+// Distance to a set of smoothed polylines, each point carrying a half-width.
+function lineField(lines) {
+  const parts = lines.map((line) => {
+    const xs = line.map((p) => p[0]),
+      zs = line.map((p) => p[1]),
+      w = Math.max(...line.map((p) => p[2] ?? 0)) + 8;
+    return {
+      line,
+      x0: Math.min(...xs) - w,
+      x1: Math.max(...xs) + w,
+      z0: Math.min(...zs) - w,
+      z1: Math.max(...zs) + w,
+    };
+  });
+  return (x, z) => {
+    let best = 8;
+    for (const { line, x0, x1, z0, z1 } of parts) {
+      if (x < x0 || x > x1 || z < z0 || z > z1) continue;
+      let own = 8;
+      for (let i = 0; i < line.length - 1; i++) {
+        const a = line[i],
+          b = line[i + 1];
+        const dx = b[0] - a[0],
+          dz = b[1] - a[1];
+        const t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+        own = Math.min(
+          own,
+          Math.hypot(x - a[0] - t * dx, z - a[1] - t * dz) - ((a[2] ?? 0) + ((b[2] ?? 0) - (a[2] ?? 0)) * t),
+        );
+      }
+      // Where two lines meet, round the join into a fillet.
+      const h = clamp(0.5 + (0.5 * (best - own)) / 1.5, 0, 1);
+      best = best + (own - best) * h - 1.5 * h * (1 - h);
+    }
+    return best;
+  };
+}
 /** @param {number[]} p */
 const pt = ([x, z]) => ({ x, z });
 
@@ -102,105 +187,140 @@ const water = Object.entries(L.lakes).flatMap(([name, lake], i) => {
 const rocks = L.outcrops.map((o, i) => blob(o, i * 1.9 + 4));
 // Outline 0 is the coast, then open water, then the solid outcrops.
 export const paths = [outer, ...water, ...rocks];
+const outlines = paths;
 export const firstRidge = 1 + water.length;
 
-// Signed distance to the nearest shore (positive on land) from a bucketed
-// list of shore segments. Beyond `far` only the sign is exact.
-const far = 4,
-  bucket = 2;
-const segments = [];
-for (const [k, path] of paths.entries()) {
-  const land = (x, z) => (k === 0 ? inside(path, x, z) > 0 : inside(path, x, z) < 0);
-  const first = segments.length;
-  for (let i = 0; i < path.length; i++) {
-    const a = path[i],
-      b = path[(i + 1) % path.length];
-    const dx = b.x - a.x,
-      dz = b.z - a.z,
-      len = Math.hypot(dx, dz);
-    if (len < 1e-6) continue;
-    let nx = -dz / len,
-      nz = dx / len;
-    if (!land((a.x + b.x) / 2 + nx * 0.01, (a.z + b.z) / 2 + nz * 0.01)) [nx, nz] = [-nx, -nz];
-    segments.push({ ax: a.x, az: a.z, dx, dz, len2: len * len, nx, nz, vx: 0, vz: 0, wx: 0, wz: 0 });
-  }
-  // Pseudo-normals at the vertices settle the sign at corners.
-  for (let i = first; i < segments.length; i++) {
-    const s = segments[i],
-      prev = segments[i === first ? segments.length - 1 : i - 1];
-    const x = s.nx + prev.nx,
-      z = s.nz + prev.nz,
-      l = Math.hypot(x, z) || 1;
-    s.vx = prev.wx = x / l;
-    s.vz = prev.wz = z / l;
-  }
-}
-const cols = Math.ceil((2 * bounds.x + 4 * far) / bucket),
-  rows = Math.ceil((2 * bounds.z + 4 * far) / bucket);
-const near = Array.from({ length: cols * rows }, () => []);
+// Signed distance to the nearest outline (positive on land) from bucketed
+// segments. Beyond `far` only the sign is exact: the distance reads `far`.
+const bucket = 2,
+  margin = 8;
+const cols = Math.ceil((2 * bounds.x + 4 * margin) / bucket),
+  rows = Math.ceil((2 * bounds.z + 4 * margin) / bucket);
 const cellOf = (x, z) => {
-  const i = clamp(Math.floor((x + bounds.x + 2 * far) / bucket), 0, cols - 1),
-    j = clamp(Math.floor((z + bounds.z + 2 * far) / bucket), 0, rows - 1);
+  const i = clamp(Math.floor((x + bounds.x + 2 * margin) / bucket), 0, cols - 1),
+    j = clamp(Math.floor((z + bounds.z + 2 * margin) / bucket), 0, rows - 1);
   return j * cols + i;
 };
-for (const s of segments) {
-  const x0 = Math.min(s.ax, s.ax + s.dx) - far,
-    x1 = Math.max(s.ax, s.ax + s.dx) + far,
-    z0 = Math.min(s.az, s.az + s.dz) - far,
-    z1 = Math.max(s.az, s.az + s.dz) + far;
-  for (let z = z0; z <= z1 + bucket; z += bucket)
-    for (let x = x0; x <= x1 + bucket; x += bucket) {
-      const c = near[cellOf(Math.min(x, x1), Math.min(z, z1))];
-      if (c[c.length - 1] !== s) c.push(s);
+function distanceField(list, far) {
+  const segments = [];
+  for (const [k, path] of list.entries()) {
+    const land = (x, z) => (k === 0 ? inside(path, x, z) > 0 : inside(path, x, z) < 0);
+    const first = segments.length;
+    for (let i = 0; i < path.length; i++) {
+      const a = path[i],
+        b = path[(i + 1) % path.length];
+      const dx = b.x - a.x,
+        dz = b.z - a.z,
+        len = Math.hypot(dx, dz);
+      if (len < 1e-6) continue;
+      let nx = -dz / len,
+        nz = dx / len;
+      if (!land((a.x + b.x) / 2 + nx * 0.01, (a.z + b.z) / 2 + nz * 0.01)) [nx, nz] = [-nx, -nz];
+      segments.push({ ax: a.x, az: a.z, dx, dz, len2: len * len, nx, nz, vx: 0, vz: 0, wx: 0, wz: 0 });
     }
-}
-const onLand = (x, z) => inside(outer, x, z) > 0 && paths.slice(1).every((p) => inside(p, x, z) < 0);
-const landCell = near.map((_, c) => {
-  const i = c % cols,
-    j = Math.floor(c / cols);
-  return onLand((i + 0.5) * bucket - bounds.x - 2 * far, (j + 0.5) * bucket - bounds.z - 2 * far);
-});
-export function edge(x, z) {
-  const c = cellOf(x, z);
-  let best = far * far,
-    hit = null,
-    tt = 0;
-  for (const s of near[c]) {
-    const t = clamp(((x - s.ax) * s.dx + (z - s.az) * s.dz) / s.len2, 0, 1);
-    const ex = x - s.ax - t * s.dx,
-      ez = z - s.az - t * s.dz,
-      d2 = ex * ex + ez * ez;
-    if (d2 < best) {
-      best = d2;
-      hit = s;
-      tt = t;
+    // Pseudo-normals at the vertices settle the sign at corners.
+    for (let i = first; i < segments.length; i++) {
+      const s = segments[i],
+        prev = segments[i === first ? segments.length - 1 : i - 1];
+      const x = s.nx + prev.nx,
+        z = s.nz + prev.nz,
+        l = Math.hypot(x, z) || 1;
+      s.vx = prev.wx = x / l;
+      s.vz = prev.wz = z / l;
     }
   }
-  if (!hit) return { distance: landCell[c] ? far : -far, nx: 0, nz: 0 };
-  const qx = hit.ax + tt * hit.dx,
-    qz = hit.az + tt * hit.dz;
-  const ex = x - qx,
-    ez = z - qz,
-    d = Math.sqrt(best);
-  if (d < 1e-6) return { distance: 0, nx: hit.nx, nz: hit.nz };
-  const [px, pz] = tt <= 0 ? [hit.vx, hit.vz] : tt >= 1 ? [hit.wx, hit.wz] : [hit.nx, hit.nz];
-  const sign = Math.sign(ex * px + ez * pz) || 1;
-  return { distance: sign * d, nx: (sign * ex) / d, nz: (sign * ez) / d };
+  const near = Array.from({ length: cols * rows }, () => []);
+  for (const s of segments) {
+    const x0 = Math.min(s.ax, s.ax + s.dx) - far,
+      x1 = Math.max(s.ax, s.ax + s.dx) + far,
+      z0 = Math.min(s.az, s.az + s.dz) - far,
+      z1 = Math.max(s.az, s.az + s.dz) + far;
+    for (let z = z0; z <= z1 + bucket; z += bucket)
+      for (let x = x0; x <= x1 + bucket; x += bucket) {
+        const c = near[cellOf(Math.min(x, x1), Math.min(z, z1))];
+        if (c[c.length - 1] !== s) c.push(s);
+      }
+  }
+  // Which bucket centres are on land: scan each row, flipping at every
+  // outline crossing (the holes lie inside the coast, so parity works).
+  const landCell = new Array(cols * rows).fill(false);
+  for (let j = 0; j < rows; j++) {
+    const z = (j + 0.5) * bucket - bounds.z - 2 * margin;
+    const cuts = [];
+    for (const path of list)
+      path.forEach((a, i) => {
+        const b = path[(i + 1) % path.length];
+        if (a.z > z !== b.z > z) cuts.push(a.x + ((z - a.z) * (b.x - a.x)) / (b.z - a.z));
+      });
+    cuts.sort((a, b) => a - b);
+    let k = 0;
+    for (let i = 0; i < cols; i++) {
+      const x = (i + 0.5) * bucket - bounds.x - 2 * margin;
+      while (k < cuts.length && cuts[k] < x) k++;
+      landCell[j * cols + i] = k % 2 === 1;
+    }
+  }
+  return (x, z) => {
+    const c = cellOf(x, z);
+    let best = far * far,
+      hit = null,
+      tt = 0;
+    for (const s of near[c]) {
+      const t = clamp(((x - s.ax) * s.dx + (z - s.az) * s.dz) / s.len2, 0, 1);
+      const ex = x - s.ax - t * s.dx,
+        ez = z - s.az - t * s.dz,
+        d2 = ex * ex + ez * ez;
+      if (d2 < best) {
+        best = d2;
+        hit = s;
+        tt = t;
+      }
+    }
+    if (!hit) return { distance: landCell[c] ? far : -far, nx: 0, nz: 0 };
+    const ex = x - hit.ax - tt * hit.dx,
+      ez = z - hit.az - tt * hit.dz,
+      d = Math.sqrt(best);
+    if (d < 1e-6) return { distance: 0, nx: hit.nx, nz: hit.nz };
+    const [px, pz] = tt <= 0 ? [hit.vx, hit.vz] : tt >= 1 ? [hit.wx, hit.wz] : [hit.nx, hit.nz];
+    const sign = Math.sign(ex * px + ez * pz) || 1;
+    return { distance: sign * d, nx: (sign * ex) / d, nz: (sign * ez) / d };
+  };
 }
+const solid = distanceField(paths, 4);
+// Blocking shores: the coast, open water and the outcrops.
+export function edge(x, z) {
+  return solid(x, z);
+}
+// Open water only, for banks and beaches.
+const shore = distanceField([outer, ...water], 9);
+export const waterDistance = (x, z) => shore(x, z).distance;
 
 // --- Height ---------------------------------------------------------------
 
 const { fort, basin } = L;
+// Frozen streams (with wandering widths) and trodden trails.
+const streams = L.iceLanes.map((line) => curve(line, 1.5));
+const laneDistance = lineField(streams);
+const trailLines = L.trails.map((line) => curve(line, 1).map(([x, z]) => [x, z, 0.65]));
+export const trailDistance = lineField(trailLines);
+const hillTop = fort.top + 0.7 + fbm(fort.x, fort.z) * 0.6;
+// Rolling ground at three scales, broad swells, streams lying in valleys,
+// banks easing down to the water, the level basin and the fort's hill.
 function base(x, z) {
-  let y = 0;
+  let y = 0.9 + 1.4 * fbm(x, z);
   for (const [u, v, rx, rz, h] of L.hills) {
     const t = 1 - ((x - u) / rx) ** 2 - ((z - v) / rz) ** 2;
     if (t > 0) y += h * t * t;
   }
-  const r = Math.hypot(x - fort.x, z - fort.z);
-  y = Math.max(y, fort.top * (1 - easeIn(clamp((r - fort.flat) / (fort.foot - fort.flat), 0, 1))));
+  const valley = 1 - easeIn(clamp((laneDistance(x, z) + 1) / 7, 0, 1));
+  y += (Math.min(y, 0.2 + 0.3 * noise(x / 23, z / 23)) - y) * valley;
   const e = Math.hypot((x - basin.x) / basin.rx, (z - basin.z) / basin.rz);
-  return y * easeIn(clamp((e - 1) / 0.5, 0, 1));
+  y *= easeIn(clamp((e - 1) / 0.7, 0, 1));
+  const w = waterDistance(x, z);
+  if (w < 8) y += (-0.3 - y) * (1 - easeIn(clamp(w / 8, 0, 1)));
+  const r = Math.hypot(x - fort.x, z - fort.z) * (1 + 0.06 * noise(x / 5, z / 5));
+  const hill = 1 - easeIn(clamp((r - fort.flat) / (fort.foot - fort.flat), 0, 1));
+  return y + (Math.max(y, hillTop) - y) * hill;
 }
 
 // Ramps: `along` 0 at the foot, 1 at the lip.
@@ -307,6 +427,27 @@ const ridgeRamps = (() => {
   return list;
 })();
 
+// Break up straight edges: subdivide and push each point in or out a little,
+// less near a ramp so every mouth stays where it was laid out.
+function roughen(shape, amp, ramps, salt) {
+  const out = [];
+  for (let i = 0; i < shape.length; i++) {
+    const a = shape[i],
+      b = shape[(i + 1) % shape.length];
+    const len = Math.hypot(b.x - a.x, b.z - a.z),
+      n = Math.max(1, Math.ceil(len / 1.6));
+    const nx = (b.z - a.z) / len,
+      nz = -(b.x - a.x) / len;
+    for (let k = 0; k < n; k++) {
+      const x = a.x + ((b.x - a.x) * k) / n,
+        z = a.z + ((b.z - a.z) * k) / n;
+      const calm = Math.min(1, ...ramps.map((r) => Math.hypot(x - r.lip.x, z - r.lip.z) / (r.width + 3)));
+      const push = amp * calm * (noise(x / 3.2 + salt, z / 3.2) + 0.4 * noise(x / 1.3, z / 1.3 + salt));
+      out.push({ x: x + nx * push, z: z + nz * push });
+    }
+  }
+  return out;
+}
 // Every level top: the glacier terraces and the ridge road.
 export const tablelands = [
   ...L.plateaus.map((p) => ({
@@ -316,6 +457,8 @@ export const tablelands = [
     icy: !!p.icy,
     basalt: false,
     top: 0,
+    box: { x0: 0, x1: 0, z0: 0, z1: 0 },
+    grid: { nx: 0, nz: 0, data: new Float32Array(0) },
     shape: p.outline.map(pt),
     ramps: p.ramps.map((r) =>
       ramp(/** @type {number[]} */ (r[0]), /** @type {number[]} */ (r[1]), /** @type {number} */ (r[2])),
@@ -328,28 +471,78 @@ export const tablelands = [
     icy: false,
     basalt: true,
     top: 0,
+    box: { x0: 0, x1: 0, z0: 0, z1: 0 },
+    grid: { nx: 0, nz: 0, data: new Float32Array(0) },
     shape: ridgeShape.shape,
     ramps: ridgeRamps,
   },
 ];
 export const ridgeLine = ridgeShape.points;
+tablelands.forEach((t, i) => {
+  t.shape = roughen(t.shape, t.icy ? 1.1 : 0.9, t.ramps, i * 7.1);
+  // Everything a top or its ramps can lift, for a quick rejection.
+  const xs = [...t.shape.map((p) => p.x), ...t.ramps.map((r) => r.foot.x)],
+    zs = [...t.shape.map((p) => p.z), ...t.ramps.map((r) => r.foot.z)];
+  t.box = {
+    x0: Math.min(...xs) - 14,
+    x1: Math.max(...xs) + 14,
+    z0: Math.min(...zs) - 14,
+    z1: Math.max(...zs) + 14,
+  };
+  // A coarse distance grid; the exact outline is only consulted near the edge.
+  const nx = Math.ceil(t.box.x1 - t.box.x0) + 1,
+    nz = Math.ceil(t.box.z1 - t.box.z0) + 1;
+  const grid = new Float32Array(nx * nz);
+  for (let j = 0; j < nz; j++)
+    for (let k = 0; k < nx; k++) grid[j * nx + k] = inside(t.shape, t.box.x0 + k, t.box.z0 + j);
+  t.grid = { nx, nz, data: grid };
+});
+// Signed distance into a top's outline (positive inside), fast far from it.
+function within(t, x, z) {
+  const { nx, nz, data } = t.grid;
+  const u = x - t.box.x0,
+    v = z - t.box.z0;
+  if (u < 0 || v < 0 || u >= nx - 1 || v >= nz - 1) return -15;
+  const i = Math.floor(u),
+    j = Math.floor(v),
+    fu = u - i,
+    fv = v - j,
+    a = j * nx + i;
+  const d =
+    (data[a] * (1 - fu) + data[a + 1] * fu) * (1 - fv) +
+    (data[a + nx] * (1 - fu) + data[a + nx + 1] * fu) * fv;
+  return Math.abs(d) < 1.6 ? inside(t.shape, x, z) : d;
+}
+// A top stands its rise above the ground it covers, and always at least a
+// little clear of the highest point, so its whole edge is a cliff.
 for (const t of tablelands) {
   const parent = tablelands.find((o) => o.name === t.parent);
-  let floor = 0;
+  let high = 0,
+    sum = 0,
+    count = 0;
   const xs = t.shape.map((p) => p.x),
     zs = t.shape.map((p) => p.z);
-  for (let x = Math.min(...xs); x <= Math.max(...xs); x += 0.5)
-    for (let z = Math.min(...zs); z <= Math.max(...zs); z += 0.5)
-      if (inside(t.shape, x, z) > 0 && Math.abs(x) < bounds.x && Math.abs(z) < bounds.z)
-        floor = Math.max(floor, base(x, z));
-  t.top = (parent ? parent.top : floor) + t.rise;
+  for (let x = Math.min(...xs); x <= Math.max(...xs); x += 1)
+    for (let z = Math.min(...zs); z <= Math.max(...zs); z += 1)
+      if (
+        within(t, x, z) > 0 &&
+        Math.abs(x) < bounds.x &&
+        Math.abs(z) < bounds.z &&
+        waterDistance(x, z) > 0
+      ) {
+        const y = base(x, z);
+        high = Math.max(high, y);
+        sum += y;
+        count++;
+      }
+  t.top = parent ? parent.top + t.rise : Math.max(sum / Math.max(1, count) + t.rise, high + 0.9);
 }
 const cliffHalf = 0.22,
   screeGrade = 0.85;
 function landform(x, z) {
   let y = base(x, z);
   for (const t of tablelands) {
-    const d = inside(t.shape, x, z);
+    const d = within(t, x, z);
     if (d < -14) continue;
     if (t.top <= y) continue;
     let k = easeIn(clamp((d + cliffHalf) / (2 * cliffHalf), 0, 1));
@@ -361,13 +554,14 @@ function landform(x, z) {
       const flank = Math.max(0, Math.abs(across) - r.width / 2);
       k = Math.max(k, easeIn(clamp(along, 0, 1)) - (flank * screeGrade) / (t.top - y));
     }
-    y += (t.top - y) * k;
+    // The top is not a table: a gentle swell and dip across it.
+    y += (t.top + 0.16 * noise(x / 4.5 + 3, z / 4.5) - y) * k;
   }
   return y;
 }
 export function tableland(x, z) {
   let found = null;
-  for (const t of tablelands) if (inside(t.shape, x, z) > 0) found = t;
+  for (const t of tablelands) if (within(t, x, z) > 0) found = t;
   return found;
 }
 
@@ -387,6 +581,18 @@ export const hideouts = L.hideouts.map(pt);
 // Props: halls, horns and the pine stands (rocks among them).
 export const props = [];
 for (const [x, z, yaw] of L.halls) props.push({ x, z, yaw, kind: 'hall', width: 2.48, depth: 1.01 });
+for (const [x, z, yaw] of L.huts) props.push({ x, z, yaw, kind: 'hut', width: 2.1, depth: 1.5 });
+for (let i = 0; i < L.stones.count; i++) {
+  const a = (i / L.stones.count) * Math.PI * 2 + 0.3;
+  props.push({
+    x: L.stones.x + Math.cos(a) * L.stones.r,
+    z: L.stones.z + Math.sin(a) * L.stones.r,
+    yaw: -a,
+    kind: 'stone',
+    width: 0.8,
+    depth: 0.5,
+  });
+}
 for (const s of [-1, 1])
   props.push({ x: L.horns.x + s * L.horns.half, z: L.horns.z, kind: 'horn', width: 0.52, depth: 0.52 });
 const keepClear = [
@@ -397,26 +603,22 @@ const keepClear = [
   ...props,
   ...bridges.map((b) => ({ x: b.x, z: b.z, r: Math.max(b.width, b.depth) / 2 + 3 })),
 ];
-const lanes = L.iceLanes.map(({ line, half }) => ({ line: line.map(pt), half }));
-function laneDistance(x, z) {
-  let best = Infinity;
-  for (const { line, half } of lanes)
-    for (let i = 0; i < line.length - 1; i++) {
-      const a = line[i],
-        b = line[i + 1];
-      const dx = b.x - a.x,
-        dz = b.z - a.z;
-      const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz), 0, 1);
-      best = Math.min(best, Math.hypot(x - a.x - t * dx, z - a.z - t * dz) - half);
-    }
-  return best;
-}
 // Distance outside the ice (negative on it).
 export function iceDistance(x, z) {
   const e = Math.hypot((x - basin.x) / basin.rx, (z - basin.z) / basin.rz);
   let d = Math.min(laneDistance(x, z), (e - 1) * Math.min(basin.rx, basin.rz));
-  for (const t of tablelands) if (t.icy) d = Math.min(d, -inside(t.shape, x, z) - 0.6);
-  return d + 0.35 * Math.sin(x * 0.7 + z * 0.4) + 0.2 * Math.sin(x * 0.31 - z * 0.83);
+  for (const t of tablelands) {
+    if (!t.icy) continue;
+    // Outside the outline's box by more than d already: it cannot be closer.
+    const away = Math.hypot(
+      Math.max(0, t.box.x0 + 14 - x, x - t.box.x1 + 14),
+      Math.max(0, t.box.z0 + 14 - z, z - t.box.z1 + 14),
+    );
+    // Snow lies in drifts across the glacier tops.
+    const drift = 0.9 * noise(x / 5.5 + 40, z / 5.5) + 0.35 * noise(x / 2, z / 2 + 11) - 0.35;
+    if (away - 0.6 < d) d = Math.min(d, Math.max(-within(t, x, z) - 0.6, drift));
+  }
+  return d + 0.55 * noise(x / 4, z / 4) + 0.25 * noise(x / 1.7 + 9, z / 1.7);
 }
 for (const [cx, cz, rx, rz, spacing] of L.stands) {
   const planted = [];
@@ -430,6 +632,7 @@ for (const [cx, cz, rx, rz, spacing] of L.stands) {
       continue;
     if (iceDistance(x, z) < 1.2) continue;
     if (keepClear.some((p) => Math.hypot(p.x - x, p.z - z) < (p.r ?? 3.5))) continue;
+    if (trailDistance(x, z) < 1.4 || waterDistance(x, z) < 1.5) continue;
     const fr = Math.hypot(x - fort.x, z - fort.z);
     if (fr < fort.wall + 4) continue;
     if (planted.some((p) => Math.hypot(p.x - x, p.z - z) < spacing)) continue;
@@ -449,16 +652,17 @@ for (const path of rocks) {
     x: 0,
     z: 0,
   });
-  for (let i = 0; i < 9 && firs.filter((f) => f.rock === path).length < 4; i++) {
-    const x = c.x + roll(-3, 3),
-      z = c.z + roll(-2, 2);
-    if (inside(path, x, z) > 1) firs.push({ x, z, rock: path });
+  for (let i = 0; i < 30 && firs.filter((f) => f.rock === path).length < 7; i++) {
+    const x = c.x + roll(-4, 4),
+      z = c.z + roll(-3, 3);
+    if (inside(path, x, z) > 0.8 && firs.every((f) => Math.hypot(f.x - x, f.z - z) > 1.2))
+      firs.push({ x, z, rock: path });
   }
 }
 export const arches = [...gates, { x: L.horns.x, z: L.horns.z, scale: (2 * L.horns.half) / 4.84, yaw: 0 }];
 /** @type {{x:number,z:number,r:number}[]} */
 export const obstacles = props.flatMap((o) => {
-  if (o.kind !== 'hall') return [{ x: o.x, z: o.z, r: (o.width + o.depth) / 4 }];
+  if (o.kind !== 'hall' && o.kind !== 'hut') return [{ x: o.x, z: o.z, r: (o.width + o.depth) / 4 }];
   const r = o.depth / 2,
     c = Math.cos(o.yaw ?? 0),
     s = Math.sin(o.yaw ?? 0);
@@ -561,15 +765,71 @@ export const ledges = [];
   }
 }
 
+// Boulders fallen from the cliffs and strewn over the fort's hill. Solid, but
+// spaced so a runner can always slip between them.
+{
+  const clear = (x, z, r) =>
+    edge(x, z).distance > r + 1.6 &&
+    iceDistance(x, z) > 1 &&
+    trailDistance(x, z) > 1.6 &&
+    keepClear.every((p) => Math.hypot(p.x - x, p.z - z) > (p.r ?? 3.5)) &&
+    obstacles.every((o) => Math.hypot(o.x - x, o.z - z) > o.r + r + 2.6) &&
+    fences.every((f) => Math.hypot((f.ax + f.bx) / 2 - x, (f.az + f.bz) / 2 - z) > 3) &&
+    !tablelands.some(
+      (t) =>
+        inside(t.shape, x, z) > -1 ||
+        t.ramps.some((q) => {
+          const { along, across } = onRamp(q, x, z);
+          return along > -0.4 && along < 1.2 && Math.abs(across) < q.width / 2 + 2;
+        }),
+    );
+  const drop = (x, z, r) => {
+    if (!clear(x, z, r)) return;
+    props.push({ x, z, kind: 'boulder', width: 2 * r, depth: 2 * r, yaw: roll(0, 6.3) });
+    obstacles.push({ x, z, r });
+  };
+  for (const l of ledges) {
+    const len = Math.hypot(l.bx - l.ax, l.bz - l.az);
+    for (let u = roll(0, 5); u < len; u += roll(4, 8)) {
+      const out = roll(2.4, 3.6);
+      drop(
+        l.ax + ((l.bx - l.ax) * u) / len + l.nx * out,
+        l.az + ((l.bz - l.az) * u) / len + l.nz * out,
+        roll(0.4, 0.75),
+      );
+    }
+  }
+  for (let i = 0; i < 40; i++) {
+    const a = roll(0, Math.PI * 2),
+      r = roll(fort.flat + 1.5, fort.foot - 1);
+    drop(fort.x + Math.cos(a) * r, fort.z + Math.sin(a) * r, roll(0.4, 0.8));
+  }
+}
 // Short level landings keep the stonework and bridge abutments grounded.
 // They smooth bumps on their own level, never fill a cliff.
 const pads = [
   ...arches.map((g) => ({ ...g, halfX: 3.75 * g.scale, halfZ: 1.8 * g.scale })),
-  ...props.filter((p) => p.kind === 'hall').map((p) => ({ ...p, halfX: p.width / 2, halfZ: 0.7 })),
-  ...bridges.filter((b) => !b.level).map((b) => ({ ...b, halfX: b.width / 2, halfZ: b.depth / 2, yaw: 0 })),
+  ...props
+    .filter((p) => p.kind === 'hall' || p.kind === 'hut')
+    .map((p) => ({ ...p, halfX: p.width / 2, halfZ: 0.7 })),
+  // A deck sits level with the banks it joins, which rise to meet it.
+  ...bridges
+    .filter((b) => !b.level)
+    .map((b) => {
+      const long = b.width > b.depth,
+        reach = Math.max(b.width, b.depth) / 2 + 0.6;
+      const ends = [-1, 1].map((s) => landform(b.x + (long ? s * reach : 0), b.z + (long ? 0 : s * reach)));
+      return {
+        ...b,
+        halfX: b.width / 2,
+        halfZ: b.depth / 2,
+        yaw: 0,
+        bank: Math.max(0.15, (ends[0] + ends[1]) / 2),
+      };
+    }),
 ].map((p) => ({
   ...p,
-  height: Math.max(landform(p.x, p.z), 'landing' in p ? p.landing : 0),
+  height: Math.max('bank' in p ? p.bank : landform(p.x, p.z), 'landing' in p ? p.landing : 0),
   c: Math.cos(p.yaw ?? 0),
   s: Math.sin(p.yaw ?? 0),
 }));
@@ -627,6 +887,7 @@ export function terrain() {
   const positions = new Float32Array(row * (depth + 1) * 3);
   const bed = new Float32Array(positions.length);
   const indices = new Uint32Array(width * depth * 6);
+  const paths = new Float32Array(row * (depth + 1));
   let face = 0;
   for (let j = 0; j <= depth; j++) {
     for (let i = 0; i <= width; i++) {
@@ -641,7 +902,10 @@ export function terrain() {
       });
       const y = shore < -0.22 || spanned ? -0.86 : elevation(x, z);
       bed.set([x, y, z], a * 3);
-      positions.set([x, y + (spanned ? 0 : snowDepth(x, z)), z], a * 3);
+      // Trodden snow along the paths is packed a little lower.
+      const trod = spanned ? 0 : 1 - easeIn(clamp(trailDistance(x, z) / 0.9, 0, 1));
+      positions.set([x, y + (spanned ? 0 : snowDepth(x, z) - 0.05 * trod), z], a * 3);
+      paths[a] = trod;
       if (j < depth && i < width) {
         indices.set([a, a + row, a + 1, a + 1, a + row, a + row + 1], face);
         face += 6;
@@ -684,7 +948,48 @@ export function terrain() {
   }
   const ground = (p) => surface(p, false);
   const icy = (p) => !!surface(p, true);
-  return { positions, bed, indices, ground, icy, edge, paths, walls: obstacles, ledges, fences, iceFace };
+  // Ground colour: rock where the slope is steep, gravel and shore ice at the
+  // water, packed blue-grey snow on the paths, and a gentle mottle elsewhere.
+  const colors = new Float32Array(positions.length);
+  for (let j = 0; j <= depth; j++)
+    for (let i = 0; i <= width; i++) {
+      const a = j * row + i,
+        x = positions[a * 3],
+        y = positions[a * 3 + 1],
+        z = positions[a * 3 + 2];
+      const h = (di, dj) => positions[(clamp(j + dj, 0, depth) * row + clamp(i + di, 0, width)) * 3 + 1];
+      const slope = Math.hypot(h(1, 0) - h(-1, 0), h(0, 1) - h(0, -1)) / (2 * step);
+      const rocky = easeIn(clamp((slope - 0.75) / 0.9, 0, 1));
+      const wet = y > -0.5 ? 1 - easeIn(clamp(waterDistance(x, z) / 1.6, 0, 1)) : 0;
+      const trod = paths[a];
+      const mottle = 1 + 0.05 * noise(x / 2.3, z / 2.3) + 0.03 * noise(x / 0.9, z / 0.9);
+      let r = mottle,
+        g = mottle,
+        b = mottle;
+      const mix = (k, cr, cg, cb) => {
+        r += (cr - r) * k;
+        g += (cg - g) * k;
+        b += (cb - b) * k;
+      };
+      mix(trod * 0.8, 0.74, 0.8, 0.89);
+      mix(wet * 0.85, 0.58, 0.63, 0.66);
+      mix(rocky, 0.34 + 0.06 * noise(x, y * 3), 0.38, 0.44);
+      colors.set([r, g, b], a * 3);
+    }
+  return {
+    positions,
+    bed,
+    indices,
+    colors,
+    ground,
+    icy,
+    edge,
+    paths: outlines,
+    walls: obstacles,
+    ledges,
+    fences,
+    iceFace,
+  };
 }
 
 // Kick surfaces for wall jumps: outcrop shores, cliff faces seen from below,
