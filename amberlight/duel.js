@@ -9,7 +9,8 @@ export const swipeTime = 0.32,
 const reach = 2.65;
 const magnet = (p) => (p.active === 'magnet' ? MAGNET_REACH / pixelsPerUnit : 0);
 // Nobody grabs, or is grabbed, while up on a wall or in the air.
-const ready = (p) => !p.freeze && !p.knock && !p.entering && !p.stumble && !(p.air > 0.25);
+const ready = (p) =>
+  !p.freeze && !p.knock && !p.entering && !p.stumble && !(p.air > 0.25) && !(p.fall > 0.25);
 
 export function contest(seed) {
   return {
@@ -138,7 +139,14 @@ export function challenge(game, world, input, dt) {
     ready(chaser) &&
     !holder.tailCooldown &&
     !duel;
-  game.canGrab = level && d <= range && !duel && game.lock <= 0 && ready(chaser) && !(holder.air > 0.25);
+  game.canGrab =
+    level &&
+    d <= range &&
+    !duel &&
+    game.lock <= 0 &&
+    ready(chaser) &&
+    !(holder.air > 0.25) &&
+    !(holder.fall > 0.25);
   game.closeTime = game.canGrab ? game.closeTime + dt : 0;
   if (game.rear && (owner === 0 ? input.tail : game.closeTime > 0.19 && game.defenses % 3 === 1)) {
     holder.tail = tailTime;

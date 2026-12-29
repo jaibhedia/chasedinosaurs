@@ -11,7 +11,7 @@ import { arena, newRound, tick, duration, modelScale, wrap } from './match.js';
 import { wallTilt } from './turn.js';
 
 import { pressure } from './pressure.js';
-import { gates, bridges, bounds, spread, tablelands } from './terrain.js';
+import { gates, bridges, bounds, tablelands, ledges, fences } from './terrain.js';
 import { exitTime } from './powers.js';
 import { items } from '../server/src/plains';
 import { fieldFx } from './fieldFx.js';
@@ -23,15 +23,17 @@ const coarse = matchMedia('(pointer:coarse)').matches;
 const perf = new URLSearchParams(location.search).has('stats');
 const goal = 'Hold the egg longer than Mort in 45 seconds. Grab when close. Save as his claws reach in.';
 const clock = (t) => `0:${String(Math.ceil(t)).padStart(2, '0')}`;
-const radarScale = 5.18 / spread;
+// The radar follows the runner and shows about 110 units across.
+const radarScale = 2.6;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const powerLabel = document.querySelector('#power span'),
   itemLabel = document.querySelector('#item span');
 function chart(world) {
   const tile = document.createElement('canvas');
-  tile.width = tile.height = 288;
+  tile.width = Math.ceil(2 * bounds.x * radarScale);
+  tile.height = Math.ceil(2 * bounds.z * radarScale);
   const ctx = tile.getContext('2d');
-  ctx.translate(144, 144);
+  ctx.translate(tile.width / 2, tile.height / 2);
   ctx.scale(radarScale, radarScale);
   ctx.beginPath();
   for (const path of world.paths) {
@@ -50,24 +52,29 @@ function chart(world) {
     for (let z = -bounds.z; z < bounds.z; z += 0.25) if (world.icy({ x, z })) ctx.fillRect(x, z, 0.31, 0.31);
   ctx.fillStyle = '#cd9556';
   for (const b of bridges) ctx.fillRect(b.x - b.width / 2, b.z - b.depth / 2, b.width, b.depth);
-  // Raised ground: pale tops ringed by dark basalt, ramps as bright gaps.
+  // High ground: pale tops, dark cliff lines, ramps as bright strokes.
   for (const t of tablelands) {
     ctx.beginPath();
     t.shape.forEach((p, i) => (i ? ctx.lineTo(p.x, p.z) : ctx.moveTo(p.x, p.z)));
     ctx.closePath();
-    ctx.fillStyle = '#e4f2f5';
+    ctx.fillStyle = t.icy ? 'rgba(200,240,250,.35)' : 'rgba(228,242,245,.8)';
     ctx.fill();
-    ctx.strokeStyle = '#25323d';
-    ctx.lineWidth = 0.5;
-    ctx.stroke();
     ctx.strokeStyle = '#f3d68b';
-    ctx.lineWidth = 0.7;
+    ctx.lineWidth = 0.9;
     for (const r of t.ramps) {
       ctx.beginPath();
       ctx.moveTo(r.foot.x, r.foot.z);
       ctx.lineTo(r.lip.x, r.lip.z);
       ctx.stroke();
     }
+  }
+  ctx.lineWidth = 0.6;
+  ctx.strokeStyle = '#1f2c36';
+  for (const l of [...ledges, ...fences]) {
+    ctx.beginPath();
+    ctx.moveTo(l.ax, l.az);
+    ctx.lineTo(l.bx, l.bz);
+    ctx.stroke();
   }
   return tile;
 }
@@ -143,13 +150,14 @@ function hud(game, input, world) {
   map.save();
   map.translate(144, 144);
   map.rotate(-input.yaw);
+  map.translate(-d.x * radarScale, -d.z * radarScale);
   const dot = (p, color, r) => {
     map.beginPath();
     map.arc(p.x * radarScale, p.z * radarScale, r, 0, Math.PI * 2);
     map.fillStyle = color;
     map.fill();
   };
-  map.drawImage(world.chart, -144, -144);
+  map.drawImage(world.chart, -world.chart.width / 2, -world.chart.height / 2);
   for (const gate of gates)
     dot(gate, game.field.elapsed >= game.field.state.gateUntil ? '#94ffff' : '#536d80', 5);
   for (const site of game.field.sites) if (site.item) dot(site, '#ff85d1', 4);
@@ -230,7 +238,8 @@ async function start() {
     let gait;
     for (const [i, m] of models.entries()) {
       const actor = game.players[i],
-        y = world.ground(actor);
+        // Off an edge the body carries its height; on landing it dips.
+        y = world.ground(actor) + (actor.fall || 0) - 0.12 * actor.landing * (reduced.matches ? 0 : 1);
       // On a wall the body tilts about the feet, which are set against the face.
       const wall = actor.cut?.wall;
       const tilt = Math.abs(actor.roll) / wallTilt;
@@ -253,7 +262,7 @@ async function start() {
     const owner = game.players[game.owner];
     if (owner) {
       // Leave the carrier's head and leading foot readable from the higher camera.
-      egg.position.set(owner.x, world.ground(owner) + 3.85 * modelScale, owner.z);
+      egg.position.set(owner.x, world.ground(owner) + (owner.fall || 0) + 3.85 * modelScale, owner.z);
       const duel = game.duel;
       if (duel?.result === 'taken' && !reduced.matches) {
         const from = game.players[duel.from],
@@ -286,7 +295,10 @@ async function start() {
     let pitch = input.pitch + (fp ? 0.125 : 0.56) - grade * (fp ? 0.51 : 0.29),
       roll = 0;
     // Rise partway with a wall run or jump, without bouncing the view.
-    cameraGround += (height + 0.6 * p.air - cameraGround) * (1 - Math.exp(-dt * (p.air ? 8 : 18)));
+    // Follow a leap off an edge most of the way down.
+    cameraGround +=
+      (height + 0.6 * p.air + 0.85 * (p.fall || 0) - cameraGround) *
+      (1 - Math.exp(-dt * (p.air ? 8 : p.fall ? 12 : 18)));
     if (fp) {
       // One dip per plant; lateral motion alternates with the leading foot.
       const strength = reduced.matches ? 0 : gait.amount * (1 + 0.65 * gait.drive) * settle;

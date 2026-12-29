@@ -38,15 +38,21 @@ import {
   firstRidge,
   bounds,
   tablelands,
-  onRamp,
-  inside,
+  ledges,
+  fences,
   edge,
+  ridgeLine,
 } from './terrain.js';
+import { fort } from './layout.js';
 import { glow, canvasTex } from './effects.js';
 import texUrl from './art/basin.webp';
-// The backdrop was laid out for a 48-unit half-width; keep it outside the
-// play area at any survey scale.
-const grow = bounds.x / 48;
+// A point on a rounded rectangle just outside the coast, for the backdrop.
+const around = (a, out) => {
+  const c = Math.cos(a),
+    s = Math.sin(a);
+  const k = Math.pow(Math.pow(Math.abs(c), 4) + Math.pow(Math.abs(s), 4), -0.25);
+  return [c * k * (bounds.x + out), s * k * (bounds.z + out)];
+};
 export function makeFjord(scene, engine) {
   const field = terrain();
   const { ground, positions, indices } = field;
@@ -69,14 +75,17 @@ export function makeFjord(scene, engine) {
     sun = new T.DirectionalLight(0xffd198, 4.2);
   sun.position.set(-18, 18, -28.5);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1536, 1536);
+  sun.shadow.mapSize.set(2048, 2048);
+  // The sun sits up and to the north-west; cover the whole field from there.
+  sun.position.multiplyScalar(2.6);
+  const reach = Math.hypot(bounds.x, bounds.z) * 0.86;
   Object.assign(sun.shadow.camera, {
-    left: -46 * grow,
-    right: 46 * grow,
-    bottom: -36 * grow,
-    top: 36 * grow,
+    left: -reach,
+    right: reach,
+    bottom: -reach * 0.72,
+    top: reach * 0.72,
     near: 0.1,
-    far: 100 * grow,
+    far: 260,
   });
   sun.shadow.autoUpdate = false;
   sun.shadow.needsUpdate = true;
@@ -153,10 +162,9 @@ export function makeFjord(scene, engine) {
     const m = mesh(scene, geo, new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }));
     m.castShadow = false;
   }
-  for (let j = 0; j < 40; j++) {
-    let a = (j * TAU) / 40,
-      r = range(56, 76) * grow;
-    peak(cos(a) * r, sin(a) * r, range(10, 24) * grow, range(8, 23) * grow);
+  for (let j = 0; j < 56; j++) {
+    const [x, z] = around((j * TAU) / 56, range(14, 34));
+    peak(x, z, range(12, 28), range(10, 28));
   }
   let artSeed = 3953;
   function roll(a = 0, b = 1) {
@@ -329,16 +337,15 @@ export function makeFjord(scene, engine) {
       pine(g, v * cos(u), h + 0.19, v * sin(u), range(2.1, 5.9));
     }
   }
-  for (let i = 0; i < 26; i++) {
-    let a = (i / 26) * TAU;
-    let r = range(51, 56) * grow;
-    bank(cos(a) * r, sin(a) * r, range(4.1, 7) * grow, range(1.3, 5.7), 0);
+  for (let i = 0; i < 44; i++) {
+    const [x, z] = around((i / 44) * TAU, range(5, 9));
+    bank(x, z, range(5, 9), range(1.3, 5.7), 0);
   }
-  function hall(x, y, z, k) {
+  function hall(x, y, z, k, yaw) {
     let h = group(env, x, y, z);
     h.scale.setScalar(k);
     h.scale.z = 0.3;
-    h.rotation.y = z > 0 ? PI : 0;
+    h.rotation.y = yaw;
     dressHall(h);
     box(h, wood, 0, 1.25, 0, 6, 2.5, 3.4);
     for (let i = -12; i <= 12; i++) box(h, 0x964630, i * 0.24, 1.22, 1.71, 0.21, 2.33, 0.08);
@@ -446,144 +453,166 @@ export function makeFjord(scene, engine) {
     if (p.kind === 'pine') pine(env, p.x, ground(p) - 0.05, p.z, range(2.1, 3.8));
     if (p.kind === 'spire') rune(p.x, p.z, 0.49, Math.atan2(-p.x, -p.z));
     if (p.kind === 'hall') {
-      hall(p.x, ground(p) - 0.045, p.z, p.width / 6);
-      glow(stage, p.x, ground(p) + 0.67, p.z - Math.sign(p.z) * 0.74, 1.6, 0xff8421, 0.55);
+      const yaw = p.yaw ?? 0;
+      hall(p.x, ground(p) - 0.045, p.z, p.width / 6, yaw);
+      glow(stage, p.x + sin(yaw) * 0.74, ground(p) + 0.67, p.z + cos(yaw) * 0.74, 1.6, 0xff8421, 0.55);
     }
   }
-  // Tablelands: a wall of snow-capped hexagonal basalt columns along every
-  // escarpment, scree heaped along each ramp, cairns and a runestone on top,
-  // and one frozen waterfall. Ramps and coast gaps stay open.
+  // High ground: snow-capped hexagonal basalt columns along every ridge cliff
+  // and blue ice pillars along the glacier terraces, scree heaped on each
+  // ramp's flanks, cairns on top, a runestone on the road and a frozen
+  // waterfall down the first terrace.
   function escarpments() {
     const column = new T.CylinderGeometry(1, 1, 1, 6);
     const basalt = [0x2e3b48, 0x354452, 0x2a3540, 0x3b4b58];
+    const glacier = [0x7fc4d8, 0x9fd8e6, 0x6bb3cb, 0xb5e4ee];
     const rubble = [0x4a5a66, 0x56656f, 0x3e4d59];
-    for (const t of tablelands) {
-      const n = t.shape.length;
-      for (let i = 0; i < n; i++) {
-        const a = t.shape[i],
-          b = t.shape[(i + 1) % n];
-        const len = Math.hypot(b.x - a.x, b.z - a.z);
-        let nx = (b.z - a.z) / len,
-          nz = -(b.x - a.x) / len;
-        // Point the normal out of the tableland.
-        const mx = (a.x + b.x) / 2,
-          mz = (a.z + b.z) / 2;
-        if (inside(t.shape, mx + nx * 0.3, mz + nz * 0.3) > 0) {
-          nx = -nx;
-          nz = -nz;
+    for (const l of ledges) {
+      const len = Math.hypot(l.bx - l.ax, l.bz - l.az);
+      const count = Math.ceil(len / (l.ice ? 0.42 : 0.32));
+      for (let k = 0; k <= count; k++) {
+        const x = l.ax + ((l.bx - l.ax) * k) / count,
+          z = l.az + ((l.bz - l.az) * k) / count;
+        const foot = elevation(x + l.nx * 0.8, z + l.nz * 0.8) - 0.3;
+        const top = elevation(x - l.nx * 0.6, z - l.nz * 0.6);
+        for (const [row, out] of [
+          [0, 0.14],
+          [1, -0.16],
+        ]) {
+          const r = l.ice ? roll(0.2, 0.32) : roll(0.16, 0.24),
+            head = top + roll(-0.18, 0.2) + row * 0.1;
+          const cx = x + l.nx * out + roll(-0.05, 0.05),
+            cz = z + l.nz * out + roll(-0.05, 0.05);
+          const col = mesh(env, column, choose(l.ice ? glacier : basalt), cx, (foot + head) / 2, cz);
+          col.scale.set(r, head - foot, r);
+          col.rotation.y = roll(0, TAU);
+          if (roll() < 0.75) {
+            const cap = mesh(env, column, snow, cx, head + 0.03, cz);
+            cap.scale.set(r * 1.06, 0.07, r * 1.06);
+            cap.rotation.y = col.rotation.y;
+          }
         }
-        const count = Math.ceil(len / 0.32);
-        for (let k = 0; k <= count; k++) {
-          const x = a.x + ((b.x - a.x) * k) / count,
-            z = a.z + ((b.z - a.z) * k) / count;
-          if (edge(x, z).distance < -0.3) continue;
-          const open = t.ramps.some((r) => {
-            const { along, across } = onRamp(r, x, z);
-            return along > -0.3 && along < 1.3 && Math.abs(across) < r.width / 2 - 0.05;
-          });
-          if (open) continue;
-          const foot = elevation(x + nx * 0.8, z + nz * 0.8) - 0.3;
-          for (const [row, out] of [
-            [0, 0.14],
-            [1, -0.16],
-          ]) {
-            const r = roll(0.16, 0.24),
-              top = t.top + roll(-0.18, 0.22) + row * 0.12;
-            const cx = x + nx * out + roll(-0.05, 0.05),
-              cz = z + nz * out + roll(-0.05, 0.05);
-            const col = mesh(env, column, choose(basalt), cx, (foot + top) / 2, cz);
-            col.scale.set(r, top - foot, r);
-            col.rotation.y = roll(0, TAU);
-            if (roll() < 0.75) {
-              const cap = mesh(env, column, snow, cx, top + 0.03, cz);
-              cap.scale.set(r * 1.06, 0.07, r * 1.06);
-              cap.rotation.y = col.rotation.y;
-            }
-          }
-          // Broken column drums at the foot of the face.
-          if (roll() < 0.18) {
-            const r = roll(0.12, 0.2);
-            const drum = mesh(
-              env,
-              column,
-              choose(basalt),
-              x + nx * roll(0.5, 0.9),
-              foot + 0.35,
-              z + nz * roll(0.5, 0.9),
-            );
-            drum.scale.set(r, roll(0.15, 0.3), r);
-            drum.rotation.set(roll(-0.6, 0.6), roll(0, TAU), roll(-0.6, 0.6));
-          }
+        // Broken drums and ice blocks at the foot of the face.
+        if (roll() < 0.16) {
+          const r = roll(0.12, 0.2);
+          const drum = mesh(
+            env,
+            column,
+            choose(l.ice ? glacier : basalt),
+            x + l.nx * roll(0.5, 0.9),
+            foot + 0.35,
+            z + l.nz * roll(0.5, 0.9),
+          );
+          drum.scale.set(r, roll(0.15, 0.3), r);
+          drum.rotation.set(roll(-0.6, 0.6), roll(0, TAU), roll(-0.6, 0.6));
         }
       }
-      // Stepped basalt retaining each side of a ramp, as tall as the ramp is
-      // above the ground beside it.
+    }
+    for (const t of tablelands) {
+      // Scree heaped over each ramp's flanks, thinning toward the foot.
       for (const r of t.ramps)
         for (const side of [-1, 1])
-          for (let along = 0; along <= 1.05; along += 0.3 / r.len) {
-            const at = (offset) => {
-              const across = side * offset;
-              return [
-                r.foot.x + r.ax * along * r.len + r.az * across,
-                r.foot.z + r.az * along * r.len - r.ax * across,
-              ];
-            };
-            const [ix, iz] = at(r.width / 2 - 0.12),
-              [ox, oz] = at(r.width / 2 + 0.9),
-              [x, z] = at(r.width / 2 + 0.12);
-            if (edge(x, z).distance < -0.3) continue;
-            const high = elevation(ix, iz),
-              low = elevation(ox, oz) - 0.3;
-            if (high - low < 0.55) continue;
-            const rad = roll(0.15, 0.22),
-              top = high + roll(0.02, 0.22);
-            const col = mesh(env, column, choose(basalt), x, (low + top) / 2, z);
-            col.scale.set(rad, top - low, rad);
-            col.rotation.y = roll(0, TAU);
-            if (roll() < 0.7) {
-              const cap = mesh(env, column, snow, x, top + 0.03, z);
-              cap.scale.set(rad * 1.06, 0.07, rad * 1.06);
-            }
-          }
-      // Scree heaped along both sides of each ramp, thinning toward the foot.
-      for (const r of t.ramps)
-        for (const side of [-1, 1])
-          for (let along = 0.05; along <= 1.02; along += 0.32 / r.len) {
-            const across = side * (r.width / 2 + roll(0.15, 0.4));
+          for (let along = 0.05; along <= 1.02; along += 0.3 / r.len) {
+            const across = side * (r.width / 2 + roll(0.1, 0.5 + 3 * along));
             const x = r.foot.x + r.ax * along * r.len + r.az * across,
               z = r.foot.z + r.az * along * r.len - r.ax * across;
-            if (edge(x, z).distance < 0) continue;
+            if (edge(x, z).distance < 0.3) continue;
             const size = roll(0.14, 0.3) * (0.5 + along);
-            rock(env, choose(rubble), x, elevation(x, z) + size * 0.4, z, size, size * 0.7, size);
-            if (roll() < 0.4)
-              rock(env, snow, x, elevation(x, z) + size * 0.85, z, size * 0.8, size * 0.25, size * 0.8);
+            const y = elevation(x, z);
+            rock(
+              env,
+              choose(t.icy ? [0x8fc9d9, 0x6aa9bf] : rubble),
+              x,
+              y + size * 0.2,
+              z,
+              size,
+              size * 0.6,
+              size,
+            );
+            if (roll() < 0.4) rock(env, snow, x, y + size * 0.55, z, size * 0.8, size * 0.25, size * 0.8);
           }
-      // A cairn near the middle of each top.
-      const c = t.shape.reduce((s, p) => ({ x: s.x + p.x / n, z: s.z + p.z / n }), { x: 0, z: 0 });
-      if (edge(c.x, c.z).distance > 1) cairn(c.x + roll(-1, 1), c.z + roll(-1, 1), t.top);
     }
-    // A runestone watching over the eastern basalt table.
-    const east = tablelands[0];
-    const runeAt = east.shape.reduce(
-      (s, p) => ({ x: s.x + p.x / east.shape.length, z: s.z + p.z / east.shape.length }),
-      {
+    // Cairns along the road and on each terrace.
+    ridgeLine.forEach((p, i) => {
+      if (i % 2 === 1) cairn(p.x + roll(-1.5, 1.5), p.z + roll(-1.5, 1.5), elevation(p.x, p.z));
+    });
+    for (const t of tablelands.filter((t) => t.icy)) {
+      const c = t.shape.reduce((s, p) => ({ x: s.x + p.x / t.shape.length, z: s.z + p.z / t.shape.length }), {
         x: 0,
         z: 0,
-      },
-    );
-    rune(runeAt.x + 1.6, runeAt.z + 0.8, 0.42, Math.atan2(-runeAt.x, -runeAt.z));
-    // A frozen waterfall down the south face of the southwest terrace.
-    const sw = tablelands[1];
-    const [p, q] = [sw.shape[3], sw.shape[4]];
-    for (let i = 0; i < 16; i++) {
-      const u = 0.3 + (i / 15) * 0.4;
-      const x = p.x + (q.x - p.x) * u,
-        z = p.z + (q.z - p.z) * u;
-      const len = (sw.top - elevation(x, z)) * roll(0.55, 1);
-      const cone = new T.ConeGeometry(roll(0.07, 0.15), len, 6);
-      cone.rotateX(PI);
-      mesh(env, cone, iceFall, x, sw.top - len / 2, z);
+      });
+      const x = clampTo(c.x),
+        z = clampTo(c.z, bounds.z);
+      if (edge(x, z).distance > 2) cairn(x, z, elevation(x, z));
     }
+    rune(ridgeLine[3].x + 1.2, ridgeLine[3].z - 1.5, 0.42, 0.2);
+    // A frozen waterfall down the first terrace's front.
+    const first = ledges.filter((l) => l.ice).sort((a, b) => b.az - a.az)[0];
+    if (first)
+      for (let i = 0; i < 18; i++) {
+        const u = 0.25 + (i / 17) * 0.5;
+        const x = first.ax + (first.bx - first.ax) * u + first.nx * 0.25,
+          z = first.az + (first.bz - first.az) * u + first.nz * 0.25;
+        const len = (first.top - elevation(x + first.nx, z + first.nz)) * roll(0.55, 1);
+        const cone = new T.ConeGeometry(roll(0.07, 0.15), len, 6);
+        cone.rotateX(PI);
+        mesh(env, cone, iceFall, x, first.top - len / 2, z);
+      }
+  }
+  function clampTo(v, limit = bounds.x) {
+    return Math.max(-limit + 6, Math.min(limit - 6, v));
+  }
+  // Varðhaug: a timber palisade on a stone footing, a gatehouse at each
+  // opening and a tall watchtower in the yard.
+  function fortress() {
+    const logs = [0x5a3524, 0x6b3f2a, 0x4d2e20];
+    for (const f of fences) {
+      const len = Math.hypot(f.bx - f.ax, f.bz - f.az);
+      const count = Math.ceil(len / 0.2);
+      for (let k = 0; k < count; k++) {
+        const x = f.ax + ((f.bx - f.ax) * (k + 0.5)) / count,
+          z = f.az + ((f.bz - f.az) * (k + 0.5)) / count;
+        const y = elevation(x, z);
+        const h = roll(1.35, 1.6);
+        rod(env, choose(logs), [x, y - 0.3, z], [x, y + h, z], 0.1, 0.1, 6);
+        rod(env, choose(logs), [x, y + h, z], [x, y + h + 0.16, z], 0.1, 0.01, 6);
+        if (roll() < 0.6) rock(env, snow, x, y + h + 0.05, z, 0.11, 0.05, 0.11);
+        rock(env, choose([0x56656f, 0x4a5a66]), x, y + 0.05, z, 0.2, 0.16, 0.2);
+      }
+      // A walkway rail along the inside.
+      const y0 = elevation(f.ax, f.az),
+        y1 = elevation(f.bx, f.bz);
+      rod(env, wood, [f.ax, y0 + 0.9, f.az], [f.bx, y1 + 0.9, f.bz], 0.05);
+    }
+    for (const g of fort.gates)
+      for (const side of [-1, 1]) {
+        const a = g + side * Math.asin(fort.gateWidth / 2 / fort.wall);
+        const x = fort.x + Math.cos(a) * fort.wall,
+          z = fort.z + Math.sin(a) * fort.wall;
+        const y = elevation(x, z);
+        const post = group(env, x, y, z);
+        post.rotation.y = -a;
+        box(post, 0x4d2e20, 0, 1.1, 0, 0.7, 2.6, 0.7);
+        box(post, night, 0, 2.55, 0, 0.95, 0.35, 0.95);
+        rock(post, snow, 0, 2.78, 0, 0.55, 0.14, 0.55);
+        box(post, lit(0xffa526), 0, 1.9, 0.36, 0.14, 0.22, 0.05);
+      }
+    const y = elevation(fort.x, fort.z);
+    const tower = group(env, fort.x, y, fort.z);
+    rod(tower, 0x56656f, [0, -0.3, 0], [0, 0.9, 0], fort.tower, fort.tower * 0.96, 10);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * TAU;
+      rod(tower, wood, [cos(a) * 1.6, 0.8, sin(a) * 1.6], [cos(a) * 1.2, 6.4, sin(a) * 1.2], 0.13);
+    }
+    rod(tower, 0x4d2e20, [0, 0.8, 0], [0, 5.9, 0], 1.25, 1.05, 8);
+    rod(tower, wood, [0, 5.9, 0], [0, 6.5, 0], 1.75, 1.75, 8);
+    rod(tower, night, [0, 6.5, 0], [0, 8.2, 0], 1.95, 0.05, 8);
+    rod(tower, snow, [0, 6.62, 0], [0, 7.9, 0], 1.7, 0.1, 8);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * TAU + PI / 4;
+      box(tower, lit(0xffb341), cos(a) * 1.06, 4.6, sin(a) * 1.06, 0.3, 0.5, 0.3);
+    }
+    glow(stage, fort.x, y + 6.2, fort.z, 3.4, 0xff9a3a, 0.5);
   }
   function cairn(x, z, y) {
     let h = y;
@@ -711,10 +740,10 @@ export function makeFjord(scene, engine) {
   }
   // Longboats moored beyond the eastern shore.
   for (const [x, z, rot] of [
-    [24.7, 3.2, -0.43],
-    [26.7, -1.7, 0.25],
+    [bounds.x + 4, 10, -0.43],
+    [bounds.x + 6, -3, 0.25],
   ]) {
-    const ship = group(env, x * spread, -0.51, z * spread);
+    const ship = group(env, x, -0.51, z);
     ship.rotation.y = rot;
     flow(
       ship,
@@ -802,6 +831,7 @@ export function makeFjord(scene, engine) {
   powder.customProgramCacheKey = snowMaterial.customProgramCacheKey;
   const snowfield = mesh(scene, surface, powder);
   escarpments();
+  fortress();
   batch();
   // Open a sightline through foreground scenery instead of snapping the
   // chase camera overhead whenever its boom crosses a trunk or gate.
@@ -896,7 +926,7 @@ export function makeFjord(scene, engine) {
   floor.castShadow = false;
   const base = mesh(
     scene,
-    new T.PlaneGeometry(140 * grow, 140 * grow),
+    new T.PlaneGeometry(2 * bounds.x + 120, 2 * bounds.z + 120),
     new T.MeshPhongMaterial({ color: 0x164966, shininess: 63, specular: 0x4e889e }),
     0,
     -0.51,
@@ -925,12 +955,12 @@ export function makeFjord(scene, engine) {
     sp.position.set(x, y, z);
     g.add(sp);
   }
-  for (let i = 0; i < 17; i++)
+  for (let i = 0; i < 30; i++)
     mist(
       stage,
-      roll(-14, 14) * grow,
+      roll(-bounds.x, bounds.x) * 0.5,
       roll(0.24, 2.61),
-      roll(-15, -9) * grow,
+      roll(-bounds.z, bounds.z) * 0.5,
       roll(7, 14),
       roll(1.75, 4.72),
       0.255,

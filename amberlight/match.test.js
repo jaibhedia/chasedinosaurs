@@ -1,8 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { arena, duration, newRound, pixelsPerUnit, radius, tick } from './match.js';
-import { terrain, bridges, gates, local, pixels, spread, tablelands, inside, onRamp } from './terrain.js';
-import { pickupLanes, ONLINE_SIZE } from '../server/src/plains';
+import {
+  terrain,
+  bridges,
+  gates,
+  pixels,
+  tablelands,
+  onRamp,
+  ledges,
+  pickupSites,
+  fences,
+} from './terrain.js';
 import { contact } from './contact.js';
 import { reel } from './duel.js';
 
@@ -12,8 +21,6 @@ const ice = { banks: [], trees: [], posts: [], ground: () => 0, icy: () => true 
 const field = terrain();
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const { ground } = field;
-// Positions below were surveyed at 60 px per unit; scale them with the map.
-const k = spread / (pixelsPerUnit / 60);
 
 // Drive Doux like the controls do: camera yaw, throttle and a steering tilt.
 function carve(game, world, ticks, control) {
@@ -114,14 +121,15 @@ test('holding a drift too long scrubs to a dead stop after at most a U-turn', ()
   }
 });
 
-// Put Doux just off the glacier shelf north of the start with a given velocity.
+// Put Doux just off an outcrop's shore with a given velocity.
 function approach(vx, vz, gap = 0.45) {
   const game = newRound(12),
     world = arena(field),
     control = { yaw: Math.atan2(vx, -vz) };
   game.think = 10;
   const p = game.players[0];
-  const face = field.iceFace({ x: -4 * k, z: -2.9 * k });
+  // The south shore of the outcrop between the basin and the ridge road, on snow.
+  const face = field.iceFace({ x: -29.5, z: 21 });
   Object.assign(p, { x: face.x + face.nx * gap, z: face.z + face.nz * gap, vx, vz, angle: control.yaw });
   p.speed = Math.hypot(vx, vz);
   p.driving = true;
@@ -304,7 +312,7 @@ test('releasing movement carries a runner farther on ice than on snow', () => {
     return player.x - start;
   }
   assert.ok(glide(0) > 0.9);
-  assert.ok(glide(12 * k) < 0.13);
+  assert.ok(glide(15) < 0.13);
 });
 
 test('snow defaults to a gallop, reverses quickly and stops within a foot length', () => {
@@ -331,15 +339,15 @@ test('a sustained gallop keeps the same pace and drive on ice', () => {
   assert.ok(game.players[0].effort > 0.99);
 });
 
-test('Mort can grab a galloping carrier pinned between the north bank and boundary', () => {
+test('Mort can grab a galloping carrier pinned against a bank', () => {
   const game = newRound();
   const world = arena({
     ...ice,
     ground,
     icy: field.icy,
     banks: [
-      { x: 13 * k, z: -13 * k, r: 5.123 * k },
-      { x: 3.9 * k, z: -19 * k, r: 4.251 * k },
+      { x: 9.2, z: -24, r: 5.1 },
+      { x: 2.5, z: -28, r: 4.25 },
     ],
   });
   const forward = { x: Math.sin(0.37), z: -Math.cos(0.37) };
@@ -488,9 +496,9 @@ test('a pivot alongside another runner leaves room to slide without a tail launc
   assert.ok(doux.z < 4.5);
 });
 
-test('the full Fjord connects all four bridges, gates and pickup sites', () => {
+test('the full Fjord connects every bridge, gate and pickup site', () => {
   const world = arena(field);
-  assert.equal(bridges.length, 4);
+  assert.equal(bridges.length, 5);
   for (const b of bridges) {
     const horizontal = b.width > b.depth,
       half = Math.max(b.width, b.depth) / 2;
@@ -501,7 +509,7 @@ test('the full Fjord connects all four bridges, gates and pickup sites', () => {
         assert.ok(!field.icy(p));
         assert.ok(field.edge(p.x, p.z).distance > radius);
         assert.ok(field.walls.every((w) => Math.hypot(w.x - p.x, w.z - p.z) > w.r + radius));
-        if (b.high) {
+        if (b.high || b.level) {
           const foot = { x: p.x + (horizontal ? 0.1 : 0), z: p.z + (horizontal ? 0 : 0.1) };
           assert.ok(Math.abs(ground(foot) - ground(p)) < 0.1);
         }
@@ -510,9 +518,9 @@ test('the full Fjord connects all four bridges, gates and pickup sites', () => {
     const end = { x: b.x + (horizontal ? half : 0), z: b.z + (horizontal ? 0 : half) };
     if (b.high) assert.ok(ground(b) - ground(end) > 0.8);
   }
-  for (const goal of [...bridges, ...gates, ...pickupLanes(ONLINE_SIZE.w, ONLINE_SIZE.h).flat().map(local)]) {
+  for (const goal of [...bridges, ...gates, ...pickupSites]) {
     let from = { x: 0, z: 0 };
-    for (let i = 0; i < 40 && from !== goal; i++) {
+    for (let i = 0; i < 80 && from !== goal; i++) {
       const via = world.path(from, goal);
       assert.equal(world.clearance(from, via, radius - 0.01), 1);
       from = via;
@@ -567,21 +575,13 @@ test('both angled portals carry momentum through the opening, and cancel if an e
   }
 });
 
-test('the starting descent has elevated ice, a low fossil basin and a downhill speed advantage', () => {
-  const world = arena(field),
-    [p] = newRound(12).players;
-  assert.ok(ground(p) - ground({ x: 0, z: 0 }) > 1.5);
-  const slope = { x: p.x * 0.72, z: p.z * 0.72 };
-  assert.ok(ground(slope) > 0.6 && world.icy(slope));
-  function pace(direction) {
-    const game = newRound(12),
-      [d] = game.players;
-    Object.assign(d, slope);
-    for (let i = 0; i < 10; i++)
-      tick(game, world, { x: direction * Math.sin(0.37), z: -direction * Math.cos(0.37) }, dt);
-    return d.speed;
-  }
-  assert.ok(pace(1) > pace(-1));
+test('the egg sits in a level ice basin below every high route', () => {
+  const world = arena(field);
+  assert.ok(Math.abs(ground({ x: 0, z: 0 })) < 0.1 && world.icy({ x: 0, z: 0 }));
+  for (const x of [-15, 0, 15]) assert.ok(Math.abs(ground({ x, z: 0 })) < 0.25);
+  for (const t of tablelands) assert.ok(t.top > 1.5);
+  assert.ok(tablelands.filter((t) => t.icy).every((t) => t.ramps.length >= 3));
+  assert.ok(fences.length > 10);
 });
 
 test('Super Speed lengthens the stride and respects cooldown', () => {
@@ -676,7 +676,7 @@ test('Icequake warns, freezes only on the eruption and thaws', () => {
   assert.equal(p.freeze, 0);
 });
 
-test('every tableland ramp climbs to its top, and the escarpments block a straight run', () => {
+test('every ramp climbs to its top, and no cliff can be climbed from below', () => {
   const world = arena(field);
   for (const t of tablelands)
     for (const r of t.ramps) {
@@ -688,36 +688,92 @@ test('every tableland ramp climbs to its top, and the escarpments block a straig
         z: r.foot.z - r.az * 0.5,
         angle: Math.atan2(r.ax, -r.az),
       });
-      for (let i = 0; i < 200 && onRamp(r, p.x, p.z).along < 1.15; i++)
+      for (let i = 0; i < 260 && onRamp(r, p.x, p.z).along < 1.15; i++)
         tick(game, world, { x: r.ax, z: r.az }, dt);
-      assert.ok(onRamp(r, p.x, p.z).along >= 1.15);
+      assert.ok(onRamp(r, p.x, p.z).along >= 1.15, `${t.name} ramp at ${r.foot.x},${r.foot.z}`);
       assert.ok(ground(p) > t.top - 0.05);
     }
   let faces = 0;
-  for (const t of tablelands)
-    for (let e = 0; e < t.shape.length; e++) {
-      const a = t.shape[e],
-        b = t.shape[(e + 1) % t.shape.length];
-      const mx = (a.x + b.x) / 2,
-        mz = (a.z + b.z) / 2,
-        len = Math.hypot(b.x - a.x, b.z - a.z);
-      let nx = (b.z - a.z) / len,
-        nz = -(b.x - a.x) / len;
-      if (inside(t.shape, mx + nx * 0.3, mz + nz * 0.3) > 0) [nx, nz] = [-nx, -nz];
-      const near = t.ramps.some((r) => {
-        const { along, across } = onRamp(r, mx, mz);
-        return Math.abs(across) < r.width && along > -1 && along < 2;
-      });
-      if (near || field.edge(mx + nx * 3, mz + nz * 3).distance < 0.5) continue;
-      const game = newRound(12);
-      game.think = 10;
-      const p = game.players[0];
-      Object.assign(p, { x: mx + nx * 3, z: mz + nz * 3, angle: Math.atan2(-nx, nz) });
-      for (let i = 0; i < 270; i++) {
-        tick(game, world, { x: -nx, z: -nz }, dt);
-        assert.ok(inside(t.shape, p.x, p.z) < 0);
-      }
-      faces++;
+  for (const l of ledges) {
+    const len = Math.hypot(l.bx - l.ax, l.bz - l.az);
+    if (len < 3) continue;
+    const mx = (l.ax + l.bx) / 2,
+      mz = (l.az + l.bz) / 2;
+    if (field.edge(mx + l.nx * 3, mz + l.nz * 3).distance < 0.5) continue;
+    const game = newRound(12);
+    game.think = 10;
+    const p = game.players[0];
+    Object.assign(p, { x: mx + l.nx * 3, z: mz + l.nz * 3, angle: Math.atan2(-l.nx, l.nz) });
+    const below = ground(p);
+    for (let i = 0; i < 200; i++) {
+      tick(game, world, { x: -l.nx, z: -l.nz }, dt);
+      assert.ok(ground(p) < below + 0.45 || (p.x - l.ax) * l.nx + (p.z - l.az) * l.nz > 0);
     }
-  assert.ok(faces >= 3);
+    assert.ok((p.x - l.ax) * l.nx + (p.z - l.az) * l.nz > 0.2);
+    // Mort's routes may drop off the same edge but never climb it.
+    const top = { x: mx - l.nx * 1.5, z: mz - l.nz * 1.5 },
+      foot = { x: mx + l.nx * 1.5, z: mz + l.nz * 1.5 };
+    assert.ok(world.clearance(foot, top, radius) < 1);
+    faces++;
+  }
+  assert.ok(faces >= 20);
+});
+
+test('a runner leaps off a cliff edge, falls under gravity and lands running', () => {
+  const world = arena(field);
+  const l = ledges
+    .filter((l) => !l.ice)
+    .sort((a, b) => Math.hypot(b.bx - b.ax, b.bz - b.az) - Math.hypot(a.bx - a.ax, a.bz - a.az))[0];
+  const mx = (l.ax + l.bx) / 2,
+    mz = (l.az + l.bz) / 2;
+  const game = newRound(12);
+  game.think = 10;
+  const p = game.players[0];
+  Object.assign(p, { x: mx - l.nx * 2.5, z: mz - l.nz * 2.5, angle: Math.atan2(l.nx, -l.nz) });
+  const high = ground(p);
+  let peak = 0,
+    landed = 0;
+  for (let i = 0; i < 120; i++) {
+    tick(game, world, { x: l.nx, z: l.nz }, dt);
+    peak = Math.max(peak, p.fall);
+    landed = Math.max(landed, p.landing);
+    // The body never sinks into the ground, never snaps below its last height.
+    assert.ok(p.y >= ground(p) - 1e-6);
+  }
+  assert.ok(high - ground(p) > 2.5);
+  assert.ok(peak > 1.5);
+  assert.ok(landed > 0.3);
+  assert.equal(p.fall, 0);
+  assert.ok(p.speed > 4);
+});
+
+test('no spot on the map is a dead end: every 10-unit neighbourhood has two ways out', () => {
+  const world = arena(field);
+  const out = new Map();
+  for (const n of world.nodes) for (const m of n.into) out.set(m, [...(out.get(m) ?? []), n]);
+  const traps = [];
+  for (const c of world.nodes) {
+    if (Math.round(c.x) % 2 || Math.round(c.z) % 2) continue;
+    const seen = new Set([c]),
+      queue = [c],
+      angles = [];
+    for (const n of queue) {
+      const d = Math.hypot(n.x - c.x, n.z - c.z);
+      if (d >= 8.5) angles.push(Math.atan2(n.z - c.z, n.x - c.x));
+      if (d >= 10) continue;
+      for (const m of out.get(n) ?? [])
+        if (!seen.has(m)) {
+          seen.add(m);
+          queue.push(m);
+        }
+    }
+    angles.sort((a, b) => a - b);
+    const gaps = angles
+      .map((a, i) => (i + 1 < angles.length ? angles[i + 1] : angles[0] + 2 * Math.PI) - a)
+      .filter((g) => g > 0.45);
+    const cover = angles.length ? 2 * Math.PI - gaps.reduce((s, g) => s + g, 0) : 0;
+    // A single way out narrower than 130 degrees is a cove; a coastal bend is wider.
+    if (gaps.length <= 1 && cover < 2.27) traps.push(`${c.x},${c.z}`);
+  }
+  assert.deepEqual(traps, []);
 });

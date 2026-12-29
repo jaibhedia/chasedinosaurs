@@ -110,6 +110,7 @@ export function turnMarks(stage, ground) {
     landClock = 0,
     sprangFrom = null,
     springClock = 0,
+    landed = 0,
     clock = 0;
   return (p, time, dt = 0) => {
     if (runner !== p) {
@@ -135,11 +136,12 @@ export function turnMarks(stage, ground) {
     springClock += dt;
     landDent(landedOn, landClock, dt, emit);
     springDent(sprangFrom, springClock, dt, emit);
-    shadow.visible = p.air > 0.02;
+    const lift = p.air + (p.fall || 0);
+    shadow.visible = lift > 0.02;
     if (shadow.visible) {
       shadow.position.set(p.x, y + 0.02, p.z);
-      shadow.scale.setScalar(Math.max(0.45, 1 - 0.6 * p.air));
-      shadow.material.opacity = 0.42 - 0.2 * Math.min(1, p.air);
+      shadow.scale.setScalar(Math.max(0.45, 1 - 0.3 * lift));
+      shadow.material.opacity = 0.42 - 0.2 * Math.min(1, lift / 2);
     }
     const target = !cut && p.brace;
     marker.visible = !!target;
@@ -224,6 +226,25 @@ export function turnMarks(stage, ground) {
         );
       }
     previous = cut ? cut.launchedAt : Infinity;
+    // Landing a leap off an edge throws a ring of powder, harder from higher.
+    if (p.landing > landed + 0.05)
+      for (let i = 0; i < 10 + 30 * p.landing; i++) {
+        const a = range(0, 2 * PI),
+          v = range(1.2, 2.4 + 2.6 * p.landing);
+        emit(
+          p.x,
+          y + 0.05,
+          p.z,
+          Math.sin(a) * v,
+          range(0.4, 1.6),
+          -Math.cos(a) * v,
+          0.8,
+          0.9,
+          1,
+          range(0.3, 0.7),
+        );
+      }
+    landed = p.landing || 0;
     let alive = false;
     for (let k = 0; k < sparks; k++) {
       if (life[k] <= 0) {

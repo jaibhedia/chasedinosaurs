@@ -1,4 +1,4 @@
-import { bounds, pixelsPerUnit, spread } from './terrain.js';
+import { bounds, pixelsPerUnit, spawns, hideouts } from './terrain.js';
 import { collide } from './contact.js';
 import { actions, crossGate, fieldState, usePowers } from './powers.js';
 import { items } from '../server/src/plains';
@@ -11,6 +11,7 @@ export { pixelsPerUnit };
 export const radius = 32 / pixelsPerUnit;
 export { modelScale } from './contact.js';
 export const duration = 45;
+const gravity = 26;
 const speed = (4.2 * 120) / pixelsPerUnit;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const smooth01 = (t) => {
@@ -30,8 +31,57 @@ export function arena({
   edge = null,
   iceFace = null,
   paths = [],
+  ledges = [],
+  fences = [],
 }) {
+  // Bucket every solid thing so a query only sees what is nearby.
+  const size = 4,
+    buckets = new Map();
+  const key = (i, j) => i * 4096 + j;
+  function file(item, x0, z0, x1, z1) {
+    for (let i = Math.floor(x0 / size); i <= Math.floor(x1 / size); i++)
+      for (let j = Math.floor(z0 / size); j <= Math.floor(z1 / size); j++) {
+        const k = key(i, j);
+        if (!buckets.has(k)) buckets.set(k, []);
+        buckets.get(k).push(item);
+      }
+  }
+  for (const o of walls) file({ circle: o }, o.x - o.r, o.z - o.r, o.x + o.r, o.z + o.r);
+  for (const f of fences) {
+    const len = Math.hypot(f.bx - f.ax, f.bz - f.az);
+    const seg = { fence: f, dx: (f.bx - f.ax) / len, dz: (f.bz - f.az) / len, len };
+    file(
+      seg,
+      Math.min(f.ax, f.bx) - f.r,
+      Math.min(f.az, f.bz) - f.r,
+      Math.max(f.ax, f.bx) + f.r,
+      Math.max(f.az, f.bz) + f.r,
+    );
+  }
+  for (const l of ledges) {
+    const len = Math.hypot(l.bx - l.ax, l.bz - l.az);
+    const seg = { ledge: l, dx: (l.bx - l.ax) / len, dz: (l.bz - l.az) / len, len };
+    file(seg, Math.min(l.ax, l.bx), Math.min(l.az, l.bz), Math.max(l.ax, l.bx), Math.max(l.az, l.bz));
+  }
+  let stamp = 0;
+  function nearby(x0, z0, x1, z1) {
+    stamp++;
+    const found = [];
+    const m = 1;
+    for (let i = Math.floor((x0 - m) / size); i <= Math.floor((x1 + m) / size); i++)
+      for (let j = Math.floor((z0 - m) / size); j <= Math.floor((z1 + m) / size); j++)
+        for (const item of buckets.get(key(i, j)) ?? [])
+          if (item.seen !== stamp) {
+            item.seen = stamp;
+            found.push(item);
+          }
+    return found;
+  }
+  // Signed distance off a cliff line, positive on the low side.
+  const low = (l, x, z) => (x - l.ax) * l.nx + (z - l.az) * l.nz;
   function resolve(p) {
+    const fromX = p.oldX ?? p.x,
+      fromZ = p.oldZ ?? p.z;
     for (let i = 0; i < 3; i++) {
       if (edge) {
         const { distance, nx, nz } = edge(p.x, p.z);
@@ -43,19 +93,45 @@ export function arena({
           p.vz -= inward * nz;
         }
       }
-      for (const o of walls) {
-        const d = distance(o, p),
-          r = o.r + radius;
-        if (d >= r) continue;
-        if (d === 0) p.x += r;
-        else {
-          p.x += ((p.x - o.x) * (r - d)) / d;
-          p.z += ((p.z - o.z) * (r - d)) / d;
+      for (const item of nearby(p.x - radius, p.z - radius, p.x + radius, p.z + radius)) {
+        let ox, oz, r;
+        if (item.circle) {
+          ({ x: ox, z: oz, r } = item.circle);
+        } else {
+          const f = item.fence ?? item.ledge;
+          const t = clamp((p.x - f.ax) * item.dx + (p.z - f.az) * item.dz, 0, item.len);
+          ox = f.ax + item.dx * t;
+          oz = f.az + item.dz * t;
+          r = item.fence ? item.fence.r : 0;
+          if (item.ledge) {
+            // A cliff only stops a runner who came from below it.
+            const l = item.ledge,
+              s = low(l, p.x, p.z);
+            if (low(l, fromX, fromZ) < -0.05 || s < -0.45) continue;
+            if (t > 0 && t < item.len) {
+              if (s >= radius) continue;
+              p.x += (radius - s) * l.nx;
+              p.z += (radius - s) * l.nz;
+              const inward = Math.min(0, p.vx * l.nx + p.vz * l.nz);
+              p.vx -= inward * l.nx;
+              p.vz -= inward * l.nz;
+              continue;
+            }
+            if (s < 0) continue;
+          }
         }
-        const toward = ((p.x - o.x) * p.vx + (p.z - o.z) * p.vz) / (r * r);
+        const d = Math.hypot(p.x - ox, p.z - oz),
+          reach = r + radius;
+        if (d >= reach) continue;
+        if (d === 0) p.x += reach;
+        else {
+          p.x += ((p.x - ox) * (reach - d)) / d;
+          p.z += ((p.z - oz) * (reach - d)) / d;
+        }
+        const toward = ((p.x - ox) * p.vx + (p.z - oz) * p.vz) / (reach * reach);
         if (toward < 0) {
-          p.vx -= toward * (p.x - o.x);
-          p.vz -= toward * (p.z - o.z);
+          p.vx -= toward * (p.x - ox);
+          p.vz -= toward * (p.z - oz);
         }
       }
       for (const [k, v] of [
@@ -69,57 +145,126 @@ export function arena({
       }
     }
   }
-  // First circle hit on a segment for line-of-sight pursuit.
+  // How far along a -> b a body of `width` gets, as a fraction. Cliffs are
+  // one-way: they stop a path climbing them, never one leaping off.
   function clearance(a, b, width) {
     const dx = b.x - a.x,
       dz = b.z - a.z,
       len = Math.hypot(dx, dz);
     if (!len) return 1;
+    const ux = dx / len,
+      uz = dz / len;
     let stop = len;
-    for (const o of walls) {
-      const x = o.x - a.x,
-        z = o.z - a.z;
-      const along = (x * dx + z * dz) / len;
-      if (along <= 0) continue;
-      const across = (x * dz - z * dx) / len;
-      const q = (o.r + width) ** 2 - across ** 2;
+    const ray = (ox, oz, r) => {
+      const x = ox - a.x,
+        z = oz - a.z;
+      const along = x * ux + z * uz;
+      if (along <= 0) return;
+      const across = x * uz - z * ux;
+      const q = (r + width) ** 2 - across ** 2;
       if (q > 0) stop = Math.min(stop, Math.max(0, along - Math.sqrt(q)));
+    };
+    for (const item of nearby(
+      Math.min(a.x, b.x) - width,
+      Math.min(a.z, b.z) - width,
+      Math.max(a.x, b.x) + width,
+      Math.max(a.z, b.z) + width,
+    )) {
+      if (item.circle) {
+        ray(item.circle.x, item.circle.z, item.circle.r);
+        continue;
+      }
+      const f = item.fence ?? item.ledge,
+        r = item.fence ? item.fence.r : 0;
+      // The segment's own normal, and the ray's approach to it.
+      const nx = -item.dz,
+        nz = item.dx;
+      let s0 = (a.x - f.ax) * nx + (a.z - f.az) * nz,
+        ds = ux * nx + uz * nz;
+      if (item.ledge) {
+        const l = item.ledge;
+        s0 = low(l, a.x, a.z);
+        ds = ux * l.nx + uz * l.nz;
+        if (s0 < -0.05 || ds >= 0) continue;
+        const t = Math.max(0, (width - s0) / ds);
+        if (t >= stop) continue;
+        const u = (a.x + ux * t - l.ax) * item.dx + (a.z + uz * t - l.az) * item.dz;
+        if (u > -width && u < item.len + width) stop = t;
+        continue;
+      }
+      const reach = r + width;
+      ray(f.ax, f.az, r);
+      ray(f.bx, f.bz, r);
+      const side = Math.sign(s0) || 1;
+      if (Math.abs(s0) < reach) {
+        const u = (a.x - f.ax) * item.dx + (a.z - f.az) * item.dz;
+        if (u >= 0 && u <= item.len && s0 * ds < 0) stop = 0;
+        continue;
+      }
+      if (ds * side >= 0) continue;
+      const t = (side * reach - s0) / ds;
+      const u = (a.x + ux * t - f.ax) * item.dx + (a.z + uz * t - f.az) * item.dz;
+      if (t > 0 && u >= 0 && u <= item.len) stop = Math.min(stop, t);
     }
     // The signed distance to the closest shoreline bounds each safe step.
     if (edge)
-      for (let t = 0; t < stop; ) {
-        const free = edge(a.x + (t * dx) / len, a.z + (t * dz) / len).distance - width;
+      for (let t = 0; t < stop;) {
+        const free = edge(a.x + t * ux, a.z + t * uz).distance - width;
         if (free < -0.001) return t / len;
         t += Math.max(0.09, free);
       }
     return stop / len;
   }
-  // A small visibility graph gives Mort routes around both horns and the trees.
+  // Did a step from a to b go over a cliff edge from the top?
+  function leapt(a, b) {
+    for (const item of nearby(
+      Math.min(a.x, b.x),
+      Math.min(a.z, b.z),
+      Math.max(a.x, b.x),
+      Math.max(a.z, b.z),
+    )) {
+      const l = item.ledge;
+      if (!l) continue;
+      const s0 = low(l, a.x, a.z),
+        s1 = low(l, b.x, b.z);
+      if (s0 > 0.02 || s1 <= 0.02) continue;
+      const t = s0 / (s0 - s1);
+      const u = (a.x + (b.x - a.x) * t - l.ax) * item.dx + (a.z + (b.z - a.z) * t - l.az) * item.dz;
+      if (u > -0.3 && u < item.len + 0.3) return true;
+    }
+    return false;
+  }
+  // A directed route graph: Mort can drop off a cliff but never climb one.
   const nodes = [],
     grid = new Map();
-  const cell = edge ? 0.75 : 1.5;
+  const cell = edge ? 1 : 1.5;
+  const open = (node) =>
+    (!edge || edge(node.x, node.z).distance > radius + 0.055) &&
+    nearby(node.x - radius, node.z - radius, node.x + radius, node.z + radius).every((item) => {
+      if (item.circle) return distance(item.circle, node) > item.circle.r + radius + 0.06;
+      const f = item.fence ?? item.ledge;
+      const t = clamp((node.x - f.ax) * item.dx + (node.z - f.az) * item.dz, 0, item.len);
+      const d = Math.hypot(node.x - f.ax - item.dx * t, node.z - f.az - item.dz * t);
+      if (item.fence) return d > item.fence.r + radius + 0.06;
+      return low(item.ledge, node.x, node.z) < 0 || d > radius + 0.06;
+    });
   for (let z = -Math.floor((bounds.z - radius) / cell) * cell; z <= bounds.z - radius; z += cell)
     for (let x = -Math.floor((bounds.x - radius) / cell) * cell; x <= bounds.x - radius; x += cell) {
-      const node = { x, z, edges: [] };
-      if (
-        (!edge || edge(x, z).distance > radius + 0.055) &&
-        walls.every((o) => distance(o, node) > o.r + radius + 0.06)
-      ) {
-        for (const [dx, dz] of [
-          [-1, 0],
-          [-1, -1],
-          [0, -1],
-          [1, -1],
-        ]) {
-          const b = grid.get(`${x + dx * cell},${z + dz * cell}`);
-          if (b && clearance(node, b, radius) === 1) {
-            b.edges.push(node);
-            node.edges.push(b);
-          }
-        }
-        grid.set(`${x},${z}`, node);
-        nodes.push(node);
+      const node = { x, z, into: [], prev: null };
+      if (!open(node)) continue;
+      for (const [dx, dz] of [
+        [-1, 0],
+        [-1, -1],
+        [0, -1],
+        [1, -1],
+      ]) {
+        const b = grid.get(`${x + dx * cell},${z + dz * cell}`);
+        if (!b) continue;
+        if (clearance(node, b, radius) === 1) b.into.push(node);
+        if (clearance(b, node, radius) === 1) node.into.push(b);
       }
+      grid.set(`${x},${z}`, node);
+      nodes.push(node);
     }
   function path(a, b) {
     // A target pressed against a wall can be a few millimetres inside
@@ -131,13 +276,19 @@ export function arena({
       sb = 3;
     for (const n of nodes) {
       n.prev = null;
-      if (distance(a, n) < sa && clearance(a, n, radius - 0.01) === 1) {
-        start = n;
-        sa = distance(a, n);
+      if (Math.abs(n.x - a.x) < 3 && Math.abs(n.z - a.z) < 3) {
+        const d = distance(a, n);
+        if (d < sa && clearance(a, n, radius - 0.01) === 1) {
+          start = n;
+          sa = d;
+        }
       }
-      if (distance(b, n) < sb && clearance(b, n, radius - 0.01) === 1) {
-        goal = n;
-        sb = distance(b, n);
+      if (Math.abs(n.x - b.x) < 3 && Math.abs(n.z - b.z) < 3) {
+        const d = distance(b, n);
+        if (d < sb && clearance(n, b, radius - 0.01) === 1) {
+          goal = n;
+          sb = d;
+        }
       }
     }
     if (!start || !goal) return b;
@@ -145,7 +296,7 @@ export function arena({
     goal.prev = goal;
     for (const n of queue) {
       if (n === start) break;
-      for (const e of n.edges)
+      for (const e of n.into)
         if (!e.prev) {
           e.prev = n;
           queue.push(e);
@@ -156,7 +307,7 @@ export function arena({
     while (next !== goal && clearance(a, next.prev, radius) === 1) next = next.prev;
     return next;
   }
-  return { walls, resolve, ground, icy, clearance, path, paths, edge, iceFace };
+  return { walls, ledges, fences, resolve, ground, icy, clearance, leapt, path, paths, edge, iceFace, nodes };
 }
 
 function racer(x, z, angle) {
@@ -177,6 +328,11 @@ function racer(x, z, angle) {
     speed: 0,
     turn: 0,
     effort: 0,
+    // Height of the feet while leaping off an edge (undefined: on the ground).
+    y: undefined,
+    vy: 0,
+    fall: 0,
+    landing: 0,
   };
 }
 export function newRound(seed = Math.floor(Math.random() * 2 ** 32)) {
@@ -187,10 +343,7 @@ export function newRound(seed = Math.floor(Math.random() * 2 ** 32)) {
     owner: -1,
     lock: 0,
     egg: { x: 0, z: 0 },
-    players: [
-      racer(-Math.sin(0.37) * 7.55 * spread, Math.cos(0.37) * 7.55 * spread, 0.37),
-      racer(6.41 * spread, -1.42 * spread, -1.88),
-    ],
+    players: [...spawns.map((s) => racer(s.x, s.z, s.angle))],
     think: 0.98,
     waypoint: null,
     escape: null,
@@ -208,21 +361,8 @@ function steer(round, world, dt) {
       if (world.clearance(player, target, radius) < 1) target = player;
     } else if (round.owner === 1) {
       if (!round.escape || distance(mort, round.escape) < 1.65 || distance(player, round.escape) < 3) {
-        const spots = [
-          [-20, -4],
-          [-4, -10],
-          [20, 3],
-          [8, -6],
-          [-17, 4],
-          [5, 11],
-          [-10, 9],
-          [0, 0],
-          [-7, 2],
-        ];
         let best = -Infinity;
-        for (const [u, v] of spots) {
-          const x = u * spread,
-            z = v * spread;
+        for (const { x, z } of hideouts) {
           const s = { x, z },
             d = distance(s, mort);
           if (d < 4) continue;
@@ -385,6 +525,23 @@ export function tick(round, world, input, dt) {
     // A stagger stumbles through quick, short catch-steps.
     const fumble = p.reel > 0 ? Math.min(1, (2 * p.reel) / p.reelTime) : 0;
     p.phase = (p.phase + jog * (1 - p.skid) + dt * (7.5 * p.spin + 3.5 * fumble)) % 1;
+    // Off a cliff edge the runner carries its height and falls; ground that
+    // merely slopes away is followed. A wall jump owns the height itself.
+    const g = world.ground(p);
+    p.landing = Math.max(0, p.landing - dt * 3.5);
+    if (p.y === undefined || p.air > 0 || p.y < g) {
+      p.y = g;
+      p.vy = 0;
+    } else if (p.vy || p.y - g > 0.35 || (p.y - g > 0.04 && world.leapt?.({ x: p.oldX, z: p.oldZ }, p))) {
+      p.vy -= gravity * dt;
+      p.y += p.vy * dt;
+      if (p.y <= g) {
+        p.landing = Math.min(1, -p.vy / 9);
+        p.y = g;
+        p.vy = 0;
+      }
+    } else p.y = g;
+    p.fall = p.y - g;
   }
   if (round.owner >= 0) round.players[round.owner].score += dt;
 }

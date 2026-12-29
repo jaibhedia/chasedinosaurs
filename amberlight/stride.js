@@ -220,7 +220,7 @@ export function rig(model, mort, ground, stamp) {
     // here both legs leave the stride and follow one scripted path: sink onto
     // the hind legs, spring with the legs trailing then swinging to the wall,
     // plant both feet and compress, push off trailing, gather for the landing.
-    const lifted = player.air > 0.02;
+    const lifted = player.air > 0.02 || player.fall > 0.05;
     const wj = cut?.wall;
     const k = wj ? cut.age - wj.phaseAt : 0;
     /** @type {{bob:number,pitch:number,arms:number,tail:number,z?:number,lift?:number,rise?:number}|null} */
@@ -265,6 +265,27 @@ export function rig(model, mort, ground, stamp) {
     } else if (wj?.phase === 'landed' && k < 0.16) {
       // Absorb the landing, then straight back into the run.
       jump = { bob: -0.24 * (1 - k / 0.16), pitch: -0.06 * (1 - k / 0.16), arms: 0, tail: 0 };
+    } else if (!wj && player.fall > 0.12) {
+      // Off an edge: legs trail from the take-off, then reach down for the
+      // ground as the fall speeds up; arms out and tail up for balance.
+      const u = Math.min(1, -player.vy / 9);
+      jump = {
+        bob: 0.08,
+        pitch: 0.12 - 0.26 * u,
+        arms: 0.7 - 0.45 * u,
+        tail: -0.25 + 0.2 * u,
+        z: 0.42 - 0.75 * smooth(u, 0.1, 1),
+        lift: 0.48 - 0.22 * u,
+        rise: 0.1,
+      };
+    } else if (!wj && player.landing > 0.05) {
+      // Soak up the landing, harder from higher.
+      jump = {
+        bob: -0.36 * player.landing,
+        pitch: -0.08 * player.landing,
+        arms: -0.2 * player.landing,
+        tail: 0.2,
+      };
     }
     const scripted = jump?.z !== undefined;
     // Ease every scripted value between phases and blend the scripted legs

@@ -1,5 +1,4 @@
 import {
-  ONLINE_SIZE,
   collect,
   consume,
   drop,
@@ -7,10 +6,22 @@ import {
   enterGate,
   eventAt,
   planPlains,
+  pickupLanes,
   gateReach,
 } from '../server/src/plains';
-import { caughtInIce, freezeMs, planIcequake } from '../src/scene/icequake';
-import { edge, gates, local, pixels, pixelsPerUnit, portals, survey } from './terrain.js';
+import { caughtInIce, freezeMs, warningMs } from '../src/scene/icequake';
+import {
+  edge,
+  frame,
+  gates,
+  iceDistance,
+  local,
+  pickupSites,
+  pixels,
+  pixelsPerUnit,
+  portals,
+  survey,
+} from './terrain.js';
 import { contact } from './contact.js';
 import { reel } from './duel.js';
 
@@ -18,13 +29,14 @@ export const blastReach = 260 / pixelsPerUnit;
 export const entryTime = 0.18,
   exitTime = 0.38;
 export function fieldState(seed) {
-  const { points, schedule } = planPlains(seed, false, ONLINE_SIZE.w, ONLINE_SIZE.h);
-  const faults = schedule.some((e) => e.name === 'Meteor shower')
-    ? planIcequake(seed, (p) => {
-        const { x, z } = local(p);
-        return edge(x, z).distance > 85 / pixelsPerUnit;
-      })
-    : [];
+  const { points, schedule } = planPlains(seed, false, frame.w, frame.h);
+  // The shared schedule picks which site and when; the Fjord places them.
+  const lanes = pickupLanes(frame.w, frame.h).flat();
+  for (const p of points) {
+    const at = lanes.findIndex((q) => q.x === p.x && q.y === p.y);
+    Object.assign(p, pixels(pickupSites[at]));
+  }
+  const faults = schedule.some((e) => e.name === 'Meteor shower') ? planFaults(seed) : [];
   return {
     points,
     schedule,
@@ -35,6 +47,38 @@ export function fieldState(seed) {
     elapsed: 0,
     blast: null,
   };
+}
+
+// Icequake fault lines across this map's ice, timed and spaced like the 2D
+// game's (46 px between cracks).
+const faultReach = 46;
+function planFaults(seed) {
+  const roll = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  const span = faultReach / survey;
+  const faults = [];
+  for (let wave = 0; wave < 4; wave++) {
+    const centers = [];
+    for (let attempt = 0; attempt < 600 && centers.length < 10; attempt++) {
+      const x = (roll() - 0.5) * (centers.length ? 150 : 12),
+        z = (roll() - 0.5) * (centers.length ? 90 : 9);
+      if (iceDistance(x, z) > -1.9 || centers.some((p) => Math.hypot(x - p.x, z - p.z) < 11)) continue;
+      const angle = roll() * Math.PI,
+        dx = Math.cos(angle),
+        dz = Math.sin(angle);
+      const line = [];
+      for (let j = -3; j <= 3; j++) {
+        const offset = (roll() - 0.5) * 0.83;
+        const u = x + j * span * dx - offset * dz,
+          v = z + j * span * dz + offset * dx;
+        if (iceDistance(u, v) > -span || edge(u, v).distance < 85 / pixelsPerUnit) break;
+        line.push(pixels({ x: u, z: v }));
+      }
+      if (line.length !== 7) continue;
+      centers.push({ x, z });
+      faults.push({ at: warningMs + wave * 2090 + Math.floor(roll() * 500), line });
+    }
+  }
+  return faults;
 }
 
 export function actions() {
@@ -174,6 +218,8 @@ export function crossGate(round, world) {
       p.vz = s * vx + c * vz;
       p.oldX = p.x = exit.x;
       p.oldZ = p.z = exit.z;
+      p.y = undefined;
+      p.vy = 0;
       world.resolve(p);
       p.warp = exitTime;
       p.exit = 1 - index;
