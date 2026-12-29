@@ -67,7 +67,6 @@ export const outcrops = [
   [-36, -4, 5, 3.5, -0.2],
   [26, 17, 5.5, 3.5, -0.4],
   [-30, 17, 5, 3, 0.15],
-  [15, -43, 4.5, 3, 0.2],
   [57, 45, 5, 3.5, 0.5],
   [-70, 41, 5, 4, -0.3],
   [40, 9, 3.6, 2.4, -0.3],
@@ -211,6 +210,23 @@ export const halls = [
   [-22, -24, 0],
 ];
 
+// Isklyfta: a field of glacier ice split by narrow crevices that branch and
+// rejoin. Blocks are the cells of a stretched Voronoi pattern shrunk apart,
+// so every crevice is 2 to 3 units wide and none ends blind.
+export const crevasses = {
+  name: 'Isklyfta',
+  x: 17,
+  z: -40,
+  rx: 14,
+  rz: 14.5,
+  spacing: 5.4,
+  stretch: 1.8,
+  angle: 0.55,
+  half: [0.95, 1.4],
+  height: [1.7, 2.6],
+  seed: 31,
+};
+
 // Pine stands: [x, z, rx, rz, spacing]. Trunks keep at least `spacing` apart.
 export const stands = [
   [62, 36, 9, 10, 2.7],
@@ -218,7 +234,6 @@ export const stands = [
   [74, -36, 6, 7, 2.7],
   [-80, 26, 5, 12, 2.8],
   [-22, -50, 6, 5, 2.8],
-  [24, -52, 7, 4, 2.8],
   [-48, 50, 8, 4, 3],
   [10, 50, 10, 3, 3.2],
   [82, 0, 4, 9, 2.8],
@@ -227,7 +242,6 @@ export const stands = [
   [-21, 26, 6, 4, 2.8],
   [40, 22, 6, 5, 2.7],
   [-66, 20, 5, 5, 2.8],
-  [12, -30, 6, 4, 2.9],
   [62, -50, 6, 3, 2.9],
   [-78, -4, 4, 7, 2.8],
   [36, -42, 5, 5, 2.8],
@@ -365,7 +379,7 @@ export const huts = [
 ];
 
 // A ring of standing stones out on the open snow north of the basin.
-export const stones = { x: 22, z: -30, r: 4.8, count: 7 };
+export const stones = { x: 37, z: -15, r: 4.8, count: 7 };
 
 // Pickup sites, in planPlains lane order: centre 4, middle 4, outer 6, extra 2.
 export const pickupSites = [
@@ -407,6 +421,5 @@ export const hideouts = [
   [-70, 0],
   [-52, -28],
   [-40, -48],
-  [16, -32],
   [80, -30],
 ];

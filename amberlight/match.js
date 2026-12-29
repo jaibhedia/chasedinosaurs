@@ -237,7 +237,8 @@ export function arena({
   // A directed route graph: Mort can drop off a cliff but never climb one.
   const nodes = [],
     grid = new Map();
-  const cell = edge ? 1 : 1.5;
+  // Fine enough to thread the narrowest crevice.
+  const cell = edge ? 0.75 : 1.5;
   const open = (node) =>
     (!edge || edge(node.x, node.z).distance > radius + 0.055) &&
     nearby(node.x - radius, node.z - radius, node.x + radius, node.z + radius).every((item) => {

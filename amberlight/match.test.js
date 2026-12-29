@@ -11,6 +11,8 @@ import {
   ledges,
   pickupSites,
   fences,
+  iceBlocks,
+  inField,
 } from './terrain.js';
 import { contact } from './contact.js';
 import { reel } from './duel.js';
@@ -779,4 +781,22 @@ test('no spot on the map is a dead end: every 10-unit neighbourhood has two ways
     if (gaps.length <= 1 && cover < 2.27) traps.push(`${c.x},${c.z}`);
   }
   assert.deepEqual(traps, []);
+});
+
+test('Isklyfta is a field of narrow, interleaved crevices, every one of them reachable', () => {
+  const world = arena(field);
+  assert.ok(iceBlocks.length >= 12);
+  const open = [];
+  for (let x = -5; x < 40; x += 1.5)
+    for (let z = -60; z < -20; z += 1.5)
+      if (inField(x, z) < 0.8 && field.edge(x, z).distance > radius + 0.1) open.push({ x, z });
+  // Mostly tight: the typical spot has a wall within a body length or two.
+  const room = open.map((p) => field.edge(p.x, p.z).distance).sort((a, b) => a - b);
+  assert.ok(room[Math.floor(room.length / 2)] < 1.3);
+  // And all of it is reachable from the open snow south of the field.
+  for (const goal of open) {
+    let from = { x: 17, z: -22 };
+    for (let i = 0; i < 60 && from !== goal; i++) from = world.path(from, goal);
+    assert.equal(from, goal, `${goal.x},${goal.z}`);
+  }
 });

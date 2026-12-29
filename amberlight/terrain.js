@@ -185,8 +185,187 @@ const water = Object.entries(L.lakes).flatMap(([name, lake], i) => {
   return parts.filter((p) => p.length > 2);
 });
 const rocks = L.outcrops.map((o, i) => blob(o, i * 1.9 + 4));
+
+// --- Isklyfta, the crevice field -------------------------------------------
+
+const C = L.crevasses;
+// How far into the field a point is: 0 at the centre, 1 on its rim.
+export const inField = (x, z) => Math.hypot((x - C.x) / C.rx, (z - C.z) / C.rz);
+/** @type {{shape:{x:number,z:number}[], top:number}[]} */
+export const iceBlocks = [];
+{
+  let s = C.seed;
+  const roll = (a = 0, b = 1) => {
+    s = (Math.imul(1664525, s) + 1013904223) >>> 0;
+    return a + ((b - a) * s) / 4294967296;
+  };
+  // Work in a space squeezed along the grain, so cells come out long.
+  const ca = Math.cos(C.angle),
+    sa = Math.sin(C.angle);
+  const squeeze = (x, z) => {
+    const dx = x - C.x,
+      dz = z - C.z;
+    return { x: (dx * ca + dz * sa) / C.stretch, z: -dx * sa + dz * ca };
+  };
+  const unsqueeze = ({ x, z }) => {
+    const u = x * C.stretch;
+    return { x: C.x + u * ca - z * sa, z: C.z + u * sa + z * ca };
+  };
+  // Seeds on a jittered hexagonal lattice, so the field has no bald patches.
+  const seeds = [];
+  const reach = Math.max(C.rx, C.rz) * 1.2;
+  for (let row = -20; row <= 20; row++)
+    for (let col = -20; col <= 20; col++) {
+      const p = {
+        x: (col + (row % 2) * 0.5) * C.spacing + roll(-0.3, 0.3) * C.spacing,
+        z: row * C.spacing * 0.866 + roll(-0.3, 0.3) * C.spacing,
+      };
+      const w = unsqueeze(p);
+      if (Math.abs(w.x - C.x) < reach && Math.abs(w.z - C.z) < reach && inField(w.x, w.z) < 1.12)
+        seeds.push(p);
+    }
+  // How solid the ice is at a point: distance (in real units) to the nearest
+  // cell boundary, less the crevice half-width there. The point is warped
+  // first, so crevices curve and wander instead of running dead straight.
+  function solidity(x, z) {
+    const wx = x + 1.3 * noise(x / 4.5 + 2, z / 4.5),
+      wz = z + 1.3 * noise(x / 4.5, z / 4.5 + 9);
+    const p = squeeze(wx, wz);
+    let a = null,
+      da = Infinity,
+      b = null,
+      db = Infinity;
+    for (const q of seeds) {
+      const d = (q.x - p.x) ** 2 + (q.z - p.z) ** 2;
+      if (d < da) {
+        b = a;
+        db = da;
+        a = q;
+        da = d;
+      } else if (d < db) {
+        b = q;
+        db = d;
+      }
+    }
+    const gap = Math.hypot(b.x - a.x, b.z - a.z);
+    const nx = (b.x - a.x) / gap,
+      nz = (b.z - a.z) / gap;
+    const across = (db - da) / (2 * gap) / Math.hypot(nx / C.stretch, nz);
+    const half = C.half[0] + (C.half[1] - C.half[0]) * (0.5 + 0.5 * noise(x / 6 + 3, z / 6 - 4));
+    // Fade to open ground at the rim.
+    return Math.min(across - half, (0.9 - inField(x, z)) * 12);
+  }
+  // Trace the ice outlines with marching squares.
+  const res = 0.4;
+  const x0 = C.x - C.rx - 1,
+    z0 = C.z - C.rz - 1;
+  const nx = Math.ceil((2 * C.rx + 2) / res) + 1,
+    nz = Math.ceil((2 * C.rz + 2) / res) + 1;
+  const f = new Float32Array(nx * nz);
+  for (let j = 0; j < nz; j++)
+    for (let i = 0; i < nx; i++)
+      f[j * nx + i] =
+        i === 0 || j === 0 || i === nx - 1 || j === nz - 1 ? -1 : solidity(x0 + i * res, z0 + j * res);
+  const at = (key) => {
+    const [kind, i, j] = key.split(',').map((v, n) => (n ? Number(v) : v));
+    const a = j * nx + i,
+      b = kind === 'h' ? a + 1 : a + nx;
+    const t = f[a] / (f[a] - f[b]);
+    return kind === 'h'
+      ? { x: x0 + (i + t) * res, z: z0 + j * res }
+      : { x: x0 + i * res, z: z0 + (j + t) * res };
+  };
+  const links = new Map();
+  const join = (p, q) => {
+    for (const [u, v] of [
+      [p, q],
+      [q, p],
+    ]) {
+      if (!links.has(u)) links.set(u, []);
+      links.get(u).push(v);
+    }
+  };
+  for (let j = 0; j < nz - 1; j++)
+    for (let i = 0; i < nx - 1; i++) {
+      const A = f[j * nx + i] > 0,
+        B = f[j * nx + i + 1] > 0,
+        Cc = f[(j + 1) * nx + i + 1] > 0,
+        D = f[(j + 1) * nx + i] > 0;
+      const e = [`h,${i},${j}`, `v,${i + 1},${j}`, `h,${i},${j + 1}`, `v,${i},${j}`];
+      const code = (A ? 1 : 0) | (B ? 2 : 0) | (Cc ? 4 : 0) | (D ? 8 : 0);
+      const centre = f[j * nx + i] + f[j * nx + i + 1] + f[(j + 1) * nx + i + 1] + f[(j + 1) * nx + i] > 0;
+      const cases = {
+        1: [[3, 0]],
+        2: [[0, 1]],
+        3: [[3, 1]],
+        4: [[1, 2]],
+        5: centre
+          ? [
+              [0, 1],
+              [2, 3],
+            ]
+          : [
+              [3, 0],
+              [1, 2],
+            ],
+        6: [[0, 2]],
+        7: [[3, 2]],
+        8: [[2, 3]],
+        9: [[0, 2]],
+        10: centre
+          ? [
+              [3, 0],
+              [1, 2],
+            ]
+          : [
+              [0, 1],
+              [2, 3],
+            ],
+        11: [[1, 2]],
+        12: [[1, 3]],
+        13: [[0, 1]],
+        14: [[3, 0]],
+      };
+      for (const [u, v] of cases[code] ?? []) join(e[u], e[v]);
+    }
+  const used = new Set();
+  for (const start of links.keys()) {
+    if (used.has(start)) continue;
+    const loop = [];
+    let prev = null,
+      cur = start;
+    while (cur && !used.has(cur)) {
+      used.add(cur);
+      loop.push(at(cur));
+      const next = links.get(cur).find((k) => k !== prev && !used.has(k));
+      prev = cur;
+      cur = next;
+    }
+    // Thin the trace, then soften it.
+    const thin = loop.filter(
+      (p, k) => k === 0 || (Math.hypot(p.x - loop[0].x, p.z - loop[0].z) > 0 && k % 2 === 0),
+    );
+    if (thin.length < 4) continue;
+    let area = 0;
+    thin.forEach((a, k) => {
+      const b = thin[(k + 1) % thin.length];
+      area += a.x * b.z - b.x * a.z;
+    });
+    area = Math.abs(area / 2);
+    if (area < 1.2) continue;
+    // Small blocks stand as tall pillars; the rest vary along the field.
+    const c = thin.reduce((s, p) => ({ x: s.x + p.x / thin.length, z: s.z + p.z / thin.length }), {
+      x: 0,
+      z: 0,
+    });
+    const top = C.height[0] + (C.height[1] - C.height[0]) * (0.5 + 0.5 * noise(c.x / 7, c.z / 7 + 3));
+    iceBlocks.push({ shape: chaikin(thin, 1), top: top + (area < 7 ? 1 : 0) });
+  }
+}
+const blocks = iceBlocks.map((b) => b.shape);
 // Outline 0 is the coast, then open water, then the solid outcrops.
-export const paths = [outer, ...water, ...rocks];
+export const paths = [outer, ...water, ...rocks, ...blocks];
+export const firstBlock = 1 + water.length + rocks.length;
 const outlines = paths;
 export const firstRidge = 1 + water.length;
 
@@ -318,6 +497,9 @@ function base(x, z) {
   y *= easeIn(clamp((e - 1) / 0.7, 0, 1));
   const w = waterDistance(x, z);
   if (w < 8) y += (-0.3 - y) * (1 - easeIn(clamp(w / 8, 0, 1)));
+  // The crevice floors lie low and nearly level.
+  const field = 1 - easeIn(clamp((inField(x, z) - 0.85) / 0.4, 0, 1));
+  y += (0.35 + 0.15 * noise(x / 3, z / 3) - y) * field;
   const r = Math.hypot(x - fort.x, z - fort.z) * (1 + 0.06 * noise(x / 5, z / 5));
   const hill = 1 - easeIn(clamp((r - fort.flat) / (fort.foot - fort.flat), 0, 1));
   return y + (Math.max(y, hillTop) - y) * hill;
@@ -577,6 +759,22 @@ export const portals = gates.map((g) => ({ ...pixels(g), yaw: g.yaw }));
 export const pickupSites = L.pickupSites.map(pt);
 export const spawns = L.spawns.map(([x, z, angle]) => ({ x, z, angle }));
 export const hideouts = L.hideouts.map(pt);
+// A reason to go in: the widest crossing near the field's heart holds one of
+// the outer pickups and one of Mort's hideouts.
+{
+  let best = { x: C.x, z: C.z },
+    room = -Infinity;
+  for (let x = C.x - C.rx * 0.5; x <= C.x + C.rx * 0.5; x += 0.25)
+    for (let z = C.z - C.rz * 0.5; z <= C.z + C.rz * 0.5; z += 0.25) {
+      const d = edge(x, z).distance - 0.15 * inField(x, z);
+      if (d > room) {
+        room = d;
+        best = { x, z };
+      }
+    }
+  pickupSites[10] = best;
+  hideouts.push(best);
+}
 
 // Props: halls, horns and the pine stands (rocks among them).
 export const props = [];
@@ -607,6 +805,8 @@ const keepClear = [
 export function iceDistance(x, z) {
   const e = Math.hypot((x - basin.x) / basin.rx, (z - basin.z) / basin.rz);
   let d = Math.min(laneDistance(x, z), (e - 1) * Math.min(basin.rx, basin.rz));
+  // Crevice floors: mostly bare ice, with drifts of snow.
+  if (inField(x, z) < 1.05) d = Math.min(d, 0.8 * noise(x / 3.5 + 7, z / 3.5) - 0.2);
   for (const t of tablelands) {
     if (!t.icy) continue;
     // Outside the outline's box by more than d already: it cannot be closer.
@@ -632,7 +832,7 @@ for (const [cx, cz, rx, rz, spacing] of L.stands) {
       continue;
     if (iceDistance(x, z) < 1.2) continue;
     if (keepClear.some((p) => Math.hypot(p.x - x, p.z - z) < (p.r ?? 3.5))) continue;
-    if (trailDistance(x, z) < 1.4 || waterDistance(x, z) < 1.5) continue;
+    if (trailDistance(x, z) < 1.4 || waterDistance(x, z) < 1.5 || inField(x, z) < 1.2) continue;
     const fr = Math.hypot(x - fort.x, z - fort.z);
     if (fr < fort.wall + 4) continue;
     if (planted.some((p) => Math.hypot(p.x - x, p.z - z) < spacing)) continue;
@@ -770,6 +970,7 @@ export const ledges = [];
 {
   const clear = (x, z, r) =>
     edge(x, z).distance > r + 1.6 &&
+    inField(x, z) > 1.15 &&
     iceDistance(x, z) > 1 &&
     trailDistance(x, z) > 1.6 &&
     keepClear.every((p) => Math.hypot(p.x - x, p.z - z) > (p.r ?? 3.5)) &&

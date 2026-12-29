@@ -49,6 +49,9 @@ import {
   tableland,
   pickupSites,
   gates,
+  iceBlocks,
+  firstBlock,
+  inField,
 } from './terrain.js';
 import { fort } from './layout.js';
 import { glow, canvasTex } from './effects.js';
@@ -831,6 +834,7 @@ export function makeFjord(scene, engine) {
         const x = gx + roll(-0.7, 0.7),
           z = gz + roll(-0.7, 0.7);
         if (edge(x, z).distance < 0.6 || iceDistance(x, z) < 0.4 || trailDistance(x, z) < 0.5) continue;
+        if (inField(x, z) < 1.05) continue;
         if (avoid.some((p) => Math.hypot(p.x - x, p.z - z) < 1.5)) continue;
         const top = tableland(x, z);
         if (top?.icy) continue;
@@ -868,6 +872,111 @@ export function makeFjord(scene, engine) {
           rock(env, snow, x, y + k * 0.75, z, k * 0.8, k * 0.25, k * 0.7);
         }
       }
+  }
+  // Isklyfta: each block of glacier ice is a wall that rises from the crevice
+  // floor, deep blue at the foot and pale at a ragged top, banded with old
+  // snow layers, grooved by melt, with a snow cap, cornice and icicles.
+  function iceField() {
+    const verts = [],
+      colors = [],
+      index = [];
+    const rows = 8;
+    for (const { shape, top } of iceBlocks) {
+      let area = 0;
+      shape.forEach((a, k) => {
+        const b = shape[(k + 1) % shape.length];
+        area += a.x * b.z - b.x * a.z;
+      });
+      const turn = Math.sign(area);
+      // Resample the outline evenly.
+      const ring = [];
+      shape.forEach((a, k) => {
+        const b = shape[(k + 1) % shape.length];
+        const l = Math.hypot(b.x - a.x, b.z - a.z),
+          n = Math.max(1, Math.ceil(l / 0.35));
+        for (let t = 0; t < n; t++) {
+          // Inward normal: the visible wall stays behind the collision line.
+          ring.push({
+            x: a.x + ((b.x - a.x) * t) / n,
+            z: a.z + ((b.z - a.z) * t) / n,
+            ix: (-(b.z - a.z) / l) * turn,
+            iz: ((b.x - a.x) / l) * turn,
+          });
+        }
+      });
+      const start = verts.length / 3;
+      let along = 0;
+      const crown = [];
+      ring.forEach((p, k) => {
+        if (k) along += Math.hypot(p.x - ring[k - 1].x, p.z - ring[k - 1].z);
+        const floor = elevation(p.x - p.ix * 0.4, p.z - p.iz * 0.4) - 0.6;
+        const head =
+          floor + 0.6 + top + 0.3 * noise(p.x * 0.9, p.z * 0.9) + 0.14 * noise(p.x * 2.6 + 4, p.z * 2.6);
+        crown.push(head);
+        for (let r = 0; r <= rows; r++) {
+          const v = r / rows,
+            y = floor + (head - floor) * v;
+          const groove = 0.09 * Math.abs(Math.sin(along * 2.4 + noise(along, y) * 1.4));
+          const bulge = 0.05 + 0.16 * (0.5 + 0.5 * noise(p.x * 1.2 + y * 0.8, p.z * 1.2 - y));
+          const inset = bulge + groove + 0.18 * v * v;
+          verts.push(p.x + p.ix * inset, y, p.z + p.iz * inset);
+          const band = 0.9 + 0.1 * Math.sin(y * 4.3 + noise(p.x, p.z) * 2);
+          const k2 = band * (0.92 + 0.08 * noise(p.x * 3, y * 2));
+          colors.push((0.16 + 0.56 * v) * k2, (0.46 + 0.44 * v) * k2, (0.7 + 0.3 * v) * k2);
+        }
+      });
+      for (let k = 0; k < ring.length; k++) {
+        const k1 = (k + 1) % ring.length;
+        for (let r = 0; r < rows; r++) {
+          const a = start + k * (rows + 1) + r,
+            b = start + k1 * (rows + 1) + r;
+          index.push(a, b, a + 1, a + 1, b, b + 1);
+        }
+      }
+      // Snow cap over the top, a little below the highest crowns.
+      const cap = crown.reduce((s, y) => s + y, 0) / crown.length;
+      const outline = new T.Shape(ring.map((p) => new T.Vector2(p.x + p.ix * 0.3, -(p.z + p.iz * 0.3))));
+      const geo = new T.ShapeGeometry(outline);
+      geo.rotateX(-PI / 2);
+      mesh(env, geo, snow, 0, cap, 0);
+      ring.forEach((p, k) => {
+        if (k % 2) return;
+        const y = Math.max(cap, crown[k]);
+        if (roll() < 0.6)
+          rock(
+            env,
+            snow,
+            p.x + p.ix * 0.3,
+            y - 0.02,
+            p.z + p.iz * 0.3,
+            roll(0.2, 0.36),
+            roll(0.05, 0.09),
+            roll(0.2, 0.32),
+          );
+        if (roll() < 0.35) {
+          const len = roll(0.25, 0.8);
+          const cone = new T.ConeGeometry(roll(0.03, 0.07), len, 5);
+          cone.rotateX(PI);
+          mesh(env, cone, iceFall, p.x + p.ix * 0.2, crown[k] - len / 2, p.z + p.iz * 0.2);
+        }
+      });
+    }
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.Float32BufferAttribute(verts, 3));
+    geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
+    geo.setIndex(index);
+    geo.computeVertexNormals();
+    mesh(
+      env,
+      geo,
+      new T.MeshStandardMaterial({
+        vertexColors: true,
+        flatShading: true,
+        roughness: 0.3,
+        metalness: 0.04,
+        side: T.DoubleSide,
+      }),
+    );
   }
   function cairn(x, z, y) {
     let h = y;
@@ -928,6 +1037,7 @@ export function makeFjord(scene, engine) {
   };
   shelf(plate, -0.86, 0.77, 0x34748b);
   for (const [i, path] of paths.entries()) {
+    if (i >= firstBlock) continue;
     const ridge = i >= firstRidge;
     if (ridge) {
       const shape = new T.Shape(outline(path));
@@ -998,89 +1108,38 @@ export function makeFjord(scene, engine) {
     }
   }
   for (const p of firs) pine(env, p.x, elevation(p.x, p.z) + 0.98, p.z, roll(1.65, 3.15));
-  // Bridges: plank decks on beams with railings, trestle piers down into
-  // the water, stone abutments heaped where they meet the banks and a
-  // lantern at each end.
+  // Bridges in the Fjord's carved style: alternating planks on dark beams,
+  // brass inlay on the raised spans, and stout snow-capped posts.
   for (const b of bridges) {
     const deck = group(env, b.x, 0, b.z);
     const span = max(b.width, b.depth),
-      width = min(b.width, b.depth),
-      long = b.width > b.depth;
-    if (long) deck.rotation.y = PI / 2;
-    // Local (across, along) to world.
-    const world = (u, v) => (long ? { x: b.x + v, z: b.z - u } : { x: b.x + u, z: b.z + v });
+      width = min(b.width, b.depth);
+    if (b.width > b.depth) deck.rotation.y = PI / 2;
     const count = Math.ceil(span / 0.23);
     for (let i = 0; i < count; i++) {
       const z = span * ((i + 0.5) / count - 0.5),
         dz = span / count;
       const y = deckHeight(b, z);
       const tilt = Math.atan2(deckHeight(b, z - dz / 2) - deckHeight(b, z + dz / 2), dz);
-      const plank = box(
-        deck,
-        choose([0x6e5444, 0x5f4636, 0x7a5d48]),
-        roll(-0.03, 0.03),
-        y - 0.07,
-        z,
-        width,
-        0.14,
-        dz - 0.01,
-      );
-      plank.rotation.x = tilt;
-      if (roll() < 0.3)
-        rock(deck, snow, roll(-width / 2, width / 2) * 0.8, y + 0.01, z, roll(0.2, 0.5), 0.04, 0.12);
+      box(deck, i % 3 ? wood : 0x964630, 0, y - 0.07, z, width, 0.14, dz - 0.004).rotation.x = tilt;
+      if ((b.high || b.level) && i % 4 === 1) {
+        for (const side of [-1, 1]) {
+          box(deck, brass, side * (width / 2 - 0.19), y + 0.007, z, 0.26, 0.016, dz).rotation.x = tilt;
+        }
+      }
       for (const sign of [-1, 1])
         box(deck, night, sign * (width / 2 - 0.08), y - 0.24, z, 0.14, 0.27, dz + 0.025).rotation.x = tilt;
     }
-    // Railings: posts, a hand rail and a lower rail on both sides.
-    const posts = Math.ceil(span / 1.25);
+    // A post at each end and every four units between, standing in the water.
+    const gaps = Math.max(2, Math.round(span / 4));
     for (const sign of [-1, 1]) {
-      const x = sign * (width / 2 - 0.06);
-      let prev = null;
-      for (let i = 0; i <= posts; i++) {
-        const z = -span / 2 + 0.15 + ((span - 0.3) * i) / posts;
-        const y = deckHeight(b, z);
-        rod(deck, 0x4f3a2c, [x, y - 0.1, z], [x, y + 0.82, z], 0.055, 0.05, 6);
-        rock(deck, snow, x, y + 0.84, z, 0.07, 0.04, 0.07);
-        if (prev) {
-          rod(deck, 0x5f4636, [x, prev + 0.78, z - (span - 0.3) / posts], [x, y + 0.78, z], 0.032, 0.032, 5);
-          rod(deck, 0x5f4636, [x, prev + 0.42, z - (span - 0.3) / posts], [x, y + 0.42, z], 0.025, 0.025, 5);
-        }
-        prev = y;
-      }
-    }
-    // Piers: pairs of posts down into the water, braced, with ice at the waterline.
-    const pier = b.level ? 2.2 : 2.6;
-    for (let z = -span / 2 + pier; z < span / 2 - 1; z += pier) {
-      const y = deckHeight(b, z) - 0.2;
-      for (const sign of [-1, 1]) {
-        rod(deck, 0x4d2e20, [sign * width * 0.38, -1.1, z], [sign * width * 0.38, y, z], 0.11, 0.13, 7);
-        rock(deck, 0xbfe6f0, sign * width * 0.38, -0.5, z, 0.3, 0.06, 0.3);
-      }
-      rod(deck, 0x4d2e20, [-width * 0.45, y - 0.05, z], [width * 0.45, y - 0.05, z], 0.08);
-      if (b.level) {
-        rod(deck, 0x4d2e20, [-width * 0.38, -0.6, z], [width * 0.38, y - 0.3, z], 0.05);
-        rod(deck, 0x4d2e20, [width * 0.38, -0.6, z], [-width * 0.38, y - 0.3, z], 0.05);
-        rod(deck, 0x4d2e20, [-width * 0.38, -0.6, z - pier], [-width * 0.38, y - 0.3, z], 0.04);
-        rod(deck, 0x4d2e20, [width * 0.38, -0.6, z - pier], [width * 0.38, y - 0.3, z], 0.04);
-      }
-    }
-    // Abutments and lanterns at both ends.
-    for (const end of [-1, 1]) {
-      const v = end * (span / 2);
-      for (const sign of [-1, 1]) {
-        for (let i = 0; i < 5; i++) {
-          const p = world(sign * (width / 2 + roll(0.15, 0.7)), v + end * roll(-1.2, 0.6));
-          const k = roll(0.3, 0.6);
-          const y = Math.max(elevation(p.x, p.z), -0.5);
-          rock(env, choose([0x56656f, 0x4a5a66, 0x5d6b74]), p.x, y + k * 0.3, p.z, k, k * 0.75, k);
-          rock(env, snow, p.x, y + k * 0.85, p.z, k * 0.8, k * 0.2, k * 0.75);
-        }
-        const p = world(sign * (width / 2 + 0.1), v - end * 0.3);
-        const y = deckHeight(b, v - end * 0.3);
-        rod(env, 0x4d2e20, [p.x, y - 0.1, p.z], [p.x, y + 1.25, p.z], 0.075, 0.065, 6);
-        box(env, night, p.x, y + 1.32, p.z, 0.2, 0.06, 0.2);
-        box(env, lit(0xffb341), p.x, y + 1.18, p.z, 0.13, 0.2, 0.13);
-        glow(stage, p.x, y + 1.18, p.z, 0.9, 0xff9a3a, 0.45);
+      for (let j = 0; j <= gaps; j++) {
+        const x = sign * (width / 2 + 0.05),
+          z = span * (j / gaps - 0.5) * 0.92;
+        const top = deckHeight(b, z) + 0.33;
+        rod(deck, wood, [x, -0.8, z], [x, top, z], 0.095, 0.082, 7);
+        rock(deck, snow, x, top, z, 0.106, 0.07, 0.106);
+        rod(deck, brass, [x, top - 0.2, z], [x, top - 0.14, z], 0.098);
       }
     }
   }
@@ -1180,6 +1239,7 @@ export function makeFjord(scene, engine) {
   const snowfield = mesh(scene, surface, powder);
   escarpments();
   fortress();
+  iceField();
   scatter();
   batch();
   // Open a sightline through foreground scenery instead of snapping the
